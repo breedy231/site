@@ -15,12 +15,12 @@
     "prepare": "husky install || true"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.11.0",
+    "@anthropic-ai/sdk": "^1.14.0",
     "@astrojs/mdx": "^8.1.6",
     "@astrojs/netlify": "^8.2.14",
     "@astrojs/react": "^7.1.9",
     "@astrojs/sitemap": "^3.7.6",
-    "@netlify/blobs": "^11.1.9",
+    "@netlify/blobs": "^11.1.12",
     "astro": "^7.4.13",
     "axios": "^1.21.1",
     "fast-xml-parser": "^5.12.1",
