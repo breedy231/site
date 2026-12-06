@@ -28,6 +28,15 @@ npm test           # vitest run, *.test.js next to the code
 ```
 
 Run one file: `npx vitest run netlify/functions/lib/<file>.test.js`.
+There is no vitest config: any `*.test.js` in the repo is picked up, in the
+default `node` environment (no DOM, no `localStorage`). Both commands run
+with no network and no env vars (checked 2026-12-06).
+
+`git commit` runs a husky pre-commit hook (`npx lint-staged`: Prettier on
+staged js/jsx/ts/tsx/json/md/astro, then `eslint --fix` on staged js/jsx/ts/
+tsx). It works offline. If it fails, fix the file; never commit with
+`--no-verify`.
+
 There is no lint script. Match the existing style: Prettier config in
 `.prettierrc` (no semicolons, `arrowParens: avoid`). `npx prettier --check
 <files you touched>` works offline; fix with `--write` on those files only.
