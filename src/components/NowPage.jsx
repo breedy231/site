@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import PropTypes from "prop-types"
 import { BookDisplay, WatchDisplay, TrackDisplay } from "./mediaDisplay"
 import { readTrackerKey, saveTrackerKey } from "./trackerKey"
+import { beginLogin } from "./traktOAuth"
 
 const getApiUrl = endpoint => {
   const isDevelopment = import.meta.env.DEV
@@ -124,9 +125,11 @@ const NowPage = () => {
       ? "http://localhost:4321/callback/oauth"
       : `${currentHost}/callback/oauth`
 
-    const authUrl = `https://trakt.tv/oauth/authorize?response_type=code&client_id=${
-      import.meta.env.PUBLIC_TRAKT_CLIENT_ID
-    }&redirect_uri=${encodeURIComponent(redirectUri)}`
+    // Remembers a random `state` in this tab; the callback page checks it.
+    const authUrl = beginLogin(window.sessionStorage, {
+      clientId: import.meta.env.PUBLIC_TRAKT_CLIENT_ID,
+      redirectUri,
+    })
     window.location.href = authUrl
   }
 

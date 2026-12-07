@@ -1,6 +1,7 @@
 // netlify/functions/history.js
 // Trakt watch history with automatic token refresh via Netlify Blobs
 
+import { isAuthedForWrite } from "./lib/tracker-key.js"
 import { getTokens, refreshTokens } from "./lib/trakt-tokens.js"
 
 const TMDB_API_KEY = process.env.TMDB_API_KEY || process.env.GATSBY_TMDB_API_KEY
@@ -111,9 +112,13 @@ export default async function handler(req) {
     )
   }
 
-  // Admin-only: skip initial fetch and go straight to refresh to test the flow
+  // Admin-only: skip initial fetch and go straight to refresh to test the flow.
+  // A refresh rewrites the token store, so it needs the tracker key
+  // (X-Tracker-Key). Without it the parameter is ignored and this is a normal
+  // public read.
   const url = new URL(req.url)
-  const forceRefresh = url.searchParams.get("force-refresh") === "true"
+  const forceRefresh =
+    url.searchParams.get("force-refresh") === "true" && isAuthedForWrite(req).ok
 
   try {
     let result
@@ -150,7 +155,9 @@ export default async function handler(req) {
         console.error("Token refresh failed:", refreshError)
         return new Response(
           JSON.stringify({
-            message: `Token refresh failed: ${refreshError.message}. Manual re-auth required.`,
+            // Trakt's reply is in the function log above, not in this
+            // public response.
+            message: "Token refresh failed. Manual re-auth required.",
             authRequired: true,
           }),
           {

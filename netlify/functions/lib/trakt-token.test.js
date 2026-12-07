@@ -48,6 +48,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
   delete process.env.TRACKER_KEY
   delete process.env.TRAKT_CLIENT_ID
@@ -75,11 +76,15 @@ describe("trakt-token write auth", () => {
     await expectRejected(await handler(post({ key: "x".repeat(KEY.length) })))
   })
 
-  it("rejects everything when TRACKER_KEY is not configured", async () => {
+  it("answers 503 Not configured to everything when TRACKER_KEY is not set", async () => {
     delete process.env.TRACKER_KEY
-    await expectRejected(await handler(post({ key: KEY })))
-    await expectRejected(await handler(post({ key: "" })))
-    await expectRejected(await handler(post()))
+    for (const req of [post({ key: KEY }), post({ key: "" }), post()]) {
+      const res = await handler(req)
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({ error: "Not configured" })
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(saveTokens).not.toHaveBeenCalled()
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining("TRACKER_KEY is not set"),
     )
@@ -100,12 +105,77 @@ describe("trakt-token write auth", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]
     expect(url).toBe("https://api.trakt.tv/oauth/token")
+    expect(init.headers["User-Agent"]).toBe("brendanreed-site/1.0")
     expect(JSON.parse(init.body)).toMatchObject({
       code: "abc123def456ghi789",
       grant_type: "authorization_code",
       redirect_uri: "https://example.test/callback/oauth",
     })
     expect(saveTokens).toHaveBeenCalledWith(TOKENS)
+  })
+
+  it("returns only { ok: true } in production, never the tokens", async () => {
+    const res = await handler(post({ key: KEY }))
+    const text = await res.text()
+    expect(JSON.parse(text)).toEqual({ ok: true })
+    expect(text).not.toContain("new-access")
+    expect(text).not.toContain("new-refresh")
+  })
+
+  it("returns the tokens in local development only", async () => {
+    vi.stubEnv("NODE_ENV", "development")
+    const res = await handler(post({ key: KEY }))
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      access_token: "new-access",
+      refresh_token: "new-refresh",
+    })
+  })
+
+  it("returns 500 without tokens when saving fails", async () => {
+    saveTokens.mockRejectedValue(new Error("blobs down"))
+    const res = await handler(post({ key: KEY }))
+    const text = await res.text()
+    expect(res.status).toBe(500)
+    expect(JSON.parse(text).error).toMatch(/not saved/i)
+    expect(JSON.parse(text).error).toMatch(/re-authenticate/i)
+    expect(text).not.toContain("new-access")
+    expect(text).not.toContain("blobs down")
+  })
+
+  it("returns 502 and saves nothing when Trakt replies with non-JSON", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("<html>Just a moment...</html>", {
+        status: 403,
+        headers: { "Content-Type": "text/html" },
+      }),
+    )
+    const res = await handler(post({ key: KEY }))
+    const body = await res.json()
+    expect(res.status).toBe(502)
+    expect(body.retry).toBe(true)
+    expect(body.error).toMatch(/try again/i)
+    expect(body.error).not.toContain("Just a moment")
+    expect(saveTokens).not.toHaveBeenCalled()
+  })
+
+  it("returns 502 when Trakt replies 200 with non-JSON", async () => {
+    fetchMock.mockResolvedValue(new Response("ok", { status: 200 }))
+    const res = await handler(post({ key: KEY }))
+    expect(res.status).toBe(502)
+    expect(saveTokens).not.toHaveBeenCalled()
+  })
+
+  it("returns 502 and saves nothing when Trakt's JSON has no tokens", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("{}", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+    const res = await handler(post({ key: KEY }))
+    expect(res.status).toBe(502)
+    expect(saveTokens).not.toHaveBeenCalled()
   })
 
   it("returns 400 for a missing code when authorised, without calling Trakt", async () => {
