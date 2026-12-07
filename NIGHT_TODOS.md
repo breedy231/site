@@ -1,0 +1,1 @@
+- netlify/functions/trending.js:16 — a partial Wikipedia outage (e.g. 13 of 14 days fail) still returns 200 and is CDN-cached for 6h; consider a minimum-days threshold (needs a spec).
