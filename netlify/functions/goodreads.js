@@ -1,83 +1,69 @@
 // netlify/functions/goodreads.js
-import { XMLParser } from "fast-xml-parser"
+import { parseShelf, UpstreamError } from "./lib/goodreads.js"
+
+const GOODREADS_USER_ID = "21084560"
+
+const jsonResponse = (body, status) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  })
+
+// Fetch one shelf and parse it. Anything that isn't a 2xx RSS feed is an
+// UpstreamError (-> 502), with the shelf and status in the log.
+async function fetchShelf(shelf, query) {
+  const res = await fetch(
+    `https://www.goodreads.com/review/list_rss/${GOODREADS_USER_ID}?shelf=${shelf}${query}`,
+  )
+  if (!res.ok) {
+    throw new UpstreamError(
+      `Goodreads shelf "${shelf}" responded with status ${res.status}`,
+    )
+  }
+  try {
+    return parseShelf(await res.text())
+  } catch (error) {
+    if (error instanceof UpstreamError) {
+      throw new UpstreamError(
+        `Goodreads shelf "${shelf}" (status ${res.status}): ${error.message}`,
+      )
+    }
+    throw error
+  }
+}
 
 export default async function handler(req) {
   if (req.method !== "GET") {
-    return new Response(JSON.stringify({ message: "Method not allowed" }), {
-      status: 405,
-      headers: { "Content-Type": "application/json" },
-    })
+    return jsonResponse({ message: "Method not allowed" }, 405)
   }
-
-  const GOODREADS_USER_ID = "21084560"
-  const parser = new XMLParser()
 
   try {
     // Fetch both currently-reading and read shelves
-    const [currentlyReadingRes, readRes] = await Promise.all([
-      fetch(
-        `https://www.goodreads.com/review/list_rss/${GOODREADS_USER_ID}?shelf=currently-reading`,
-      ),
-      fetch(
-        `https://www.goodreads.com/review/list_rss/${GOODREADS_USER_ID}?shelf=read&sort=date_read&order=d`,
-      ),
+    const [currentlyReadingShelf, readShelf] = await Promise.all([
+      fetchShelf("currently-reading", ""),
+      fetchShelf("read", "&sort=date_read&order=d"),
     ])
 
-    const [currentlyReadingXml, readXml] = await Promise.all([
-      currentlyReadingRes.text(),
-      readRes.text(),
-    ])
-
-    // Parse XML to JSON
-    const currentlyReading = parser.parse(currentlyReadingXml)
-    const recentlyRead = parser.parse(readXml)
-
-    // Extract and format the book data
-    const current = currentlyReading.rss.channel.item
-      ? Array.isArray(currentlyReading.rss.channel.item)
-        ? currentlyReading.rss.channel.item[0] // Get the first book if multiple
-        : currentlyReading.rss.channel.item // Use the single book
-      : null
-
-    const recent = recentlyRead.rss.channel.item
-      ? Array.isArray(recentlyRead.rss.channel.item)
-        ? recentlyRead.rss.channel.item.slice(0, 3) // Get first 3 books
-        : [recentlyRead.rss.channel.item] // Use the single book
-      : []
-
-    // Format the response
+    const current = currentlyReadingShelf[0]
     const response = {
       currentlyReading: current
         ? {
             title: current.title,
-            author: current.author_name,
+            author: current.author,
             link: current.link,
-            imageUrl: current.book_image_url,
-            publishedYear: current.book_published,
+            imageUrl: current.imageUrl,
+            publishedYear: current.publishedYear,
           }
         : null,
-      recentlyRead: recent.map(book => ({
-        title: book.title,
-        author: book.author_name,
-        link: book.link,
-        imageUrl: book.book_image_url,
-        publishedYear: book.book_published,
-        dateRead: book.user_read_at,
-      })),
+      recentlyRead: readShelf.slice(0, 3),
     }
 
-    return new Response(JSON.stringify(response), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    })
+    return jsonResponse(response, 200)
   } catch (error) {
     console.error("Error fetching Goodreads data:", error)
-    return new Response(
-      JSON.stringify({ message: "Failed to fetch Goodreads data" }),
-      {
-        status: 500,
-        headers: { "Content-Type": "application/json" },
-      },
+    return jsonResponse(
+      { message: "Failed to fetch Goodreads data" },
+      error instanceof UpstreamError ? 502 : 500,
     )
   }
 }
