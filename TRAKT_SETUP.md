@@ -65,7 +65,7 @@ After the first successful request, `TRAKT_ACCESS_TOKEN` and `TRAKT_REFRESH_TOKE
 - **Access tokens expire:** Every ~3 months
 - **Auto-refresh:** Handled automatically by `history.js` via Netlify Blobs
 - **Manual re-auth:** Only needed if the refresh token itself becomes invalid
-- **Test refresh flow:** Hit `/.netlify/functions/history?force-refresh=true`
+- **Test refresh flow:** `curl -H "X-Tracker-Key: $TRACKER_KEY" "https://brendantreed.com/.netlify/functions/history?force-refresh=true"`. Without the header the parameter is ignored and you get a normal response, so a plain browser visit no longer tests anything.
 
 ## Files Involved
 

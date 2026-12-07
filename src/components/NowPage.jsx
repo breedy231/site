@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 import PropTypes from "prop-types"
 import { BookDisplay, WatchDisplay, TrackDisplay } from "./mediaDisplay"
+import { readTrackerKey, saveTrackerKey } from "./trackerKey"
+import { beginLogin } from "./traktOAuth"
 
 const getApiUrl = endpoint => {
   const isDevelopment = import.meta.env.DEV
@@ -16,6 +18,49 @@ const isAdmin = () => {
   const isLocalhost = window.location.hostname === "localhost"
 
   return isDev || hasAdminParam || isLocalhost
+}
+
+// Re-authenticating replaces the site's Trakt tokens, so the server wants the
+// tracker passphrase. Ask for it here (prefilled if this browser has it) and
+// keep it for the callback page to send.
+const ReauthControls = ({ onReauth }) => {
+  const [keyDraft, setKeyDraft] = useState("")
+
+  useEffect(() => {
+    setKeyDraft(readTrackerKey())
+  }, [])
+
+  const submit = e => {
+    e.preventDefault()
+    if (!saveTrackerKey(keyDraft)) return
+    onReauth()
+  }
+
+  return (
+    <form onSubmit={submit}>
+      <label className="mb-2 block text-sm text-red-700 dark:text-red-300">
+        Tracker passphrase
+        <input
+          type="password"
+          value={keyDraft}
+          onChange={e => setKeyDraft(e.target.value)}
+          autoComplete="current-password"
+          className="mt-1 block w-full rounded border border-gray-300 bg-white px-2 py-1 text-sm text-gray-900 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100"
+        />
+      </label>
+      <button
+        type="submit"
+        disabled={!keyDraft.trim()}
+        className="rounded bg-blue-500 px-3 py-1 text-sm text-white hover:bg-blue-600 disabled:opacity-50"
+      >
+        Re-authenticate
+      </button>
+    </form>
+  )
+}
+
+ReauthControls.propTypes = {
+  onReauth: PropTypes.func.isRequired,
 }
 
 const MediaSection = ({ title, error, loading, children, onReauth }) => {
@@ -35,14 +80,7 @@ const MediaSection = ({ title, error, loading, children, onReauth }) => {
               <div className="mb-2 text-sm text-red-700 dark:text-red-300">
                 {error}
               </div>
-              {onReauth && (
-                <button
-                  onClick={onReauth}
-                  className="rounded bg-blue-500 px-3 py-1 text-sm text-white hover:bg-blue-600"
-                >
-                  Re-authenticate
-                </button>
-              )}
+              {onReauth && <ReauthControls onReauth={onReauth} />}
             </div>
           ) : (
             <div className="text-gray-500 dark:text-gray-300">
@@ -87,9 +125,11 @@ const NowPage = () => {
       ? "http://localhost:4321/callback/oauth"
       : `${currentHost}/callback/oauth`
 
-    const authUrl = `https://trakt.tv/oauth/authorize?response_type=code&client_id=${
-      import.meta.env.PUBLIC_TRAKT_CLIENT_ID
-    }&redirect_uri=${encodeURIComponent(redirectUri)}`
+    // Remembers a random `state` in this tab; the callback page checks it.
+    const authUrl = beginLogin(window.sessionStorage, {
+      clientId: import.meta.env.PUBLIC_TRAKT_CLIENT_ID,
+      redirectUri,
+    })
     window.location.href = authUrl
   }
 
