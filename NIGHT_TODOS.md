@@ -1,1 +1,4 @@
 - netlify/functions/trending.js:16 — a partial Wikipedia outage (e.g. 13 of 14 days fail) still returns 200 and is CDN-cached for 6h; consider a minimum-days threshold (needs a spec).
+- netlify/functions/history.js:189 — the catch echoes error.message publicly; a Blobs failure from getTokens() (now inside the try) would show its text. Consider a generic message like the refresh path uses.
+- netlify/functions/lib/trakt-tokens.js:79 — if setJSON fails after Trakt rotated the refresh token, the site is locked out until manual re-auth; consider one retry of the save (never log the tokens).
+- netlify/functions/history.js:~125 — two concurrent requests that both hit 401 both refresh with the same refresh token; the second can fail and show "Manual re-auth required" to that visitor. Consider re-reading the store before refreshing.

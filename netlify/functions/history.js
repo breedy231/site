@@ -4,7 +4,9 @@
 import { isAuthedForWrite } from "./lib/tracker-key.js"
 import { getTokens, refreshTokens } from "./lib/trakt-tokens.js"
 
-const TMDB_API_KEY = process.env.TMDB_API_KEY || process.env.GATSBY_TMDB_API_KEY
+// Read at call time (not module load) so env changes take effect.
+const getTmdbApiKey = () =>
+  process.env.TMDB_API_KEY || process.env.GATSBY_TMDB_API_KEY
 
 function traktHeaders(accessToken) {
   return {
@@ -18,11 +20,12 @@ function traktHeaders(accessToken) {
 }
 
 async function getTMDBImage(type, id) {
-  if (!id || !TMDB_API_KEY) return null
+  const apiKey = getTmdbApiKey()
+  if (!id || !apiKey) return null
 
   try {
     const response = await fetch(
-      `https://api.themoviedb.org/3/${type}/${id}?api_key=${TMDB_API_KEY}`,
+      `https://api.themoviedb.org/3/${type}/${id}?api_key=${apiKey}`,
     )
     if (!response.ok) return null
 
@@ -80,7 +83,7 @@ async function fetchHistory(accessToken) {
 }
 
 async function enrichWithPosters(episodes, movies) {
-  if (!TMDB_API_KEY) return { episodes, movies }
+  if (!getTmdbApiKey()) return { episodes, movies }
 
   const [showImages, movieImages] = await Promise.all([
     Promise.all(episodes.map(ep => getTMDBImage("tv", ep.show?.ids?.tmdb))),
@@ -101,20 +104,6 @@ export default async function handler(req) {
     })
   }
 
-  const tokens = await getTokens()
-
-  if (!tokens) {
-    return new Response(
-      JSON.stringify({
-        message: "No Trakt tokens configured",
-      }),
-      {
-        status: 500,
-        headers: { "Content-Type": "application/json" },
-      },
-    )
-  }
-
   // Admin-only: skip initial fetch and go straight to refresh to test the flow.
   // A refresh rewrites the token store, so it needs the tracker key
   // (X-Tracker-Key). Without it the parameter is ignored and this is a normal
@@ -124,6 +113,20 @@ export default async function handler(req) {
     url.searchParams.get("force-refresh") === "true" && isAuthedForWrite(req).ok
 
   try {
+    const tokens = await getTokens()
+
+    if (!tokens) {
+      return new Response(
+        JSON.stringify({
+          message: "No Trakt tokens configured",
+        }),
+        {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        },
+      )
+    }
+
     let result
 
     if (forceRefresh) {
