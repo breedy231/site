@@ -126,6 +126,9 @@ export default async function handler(req) {
       console.log("Tokens saved to Blobs store")
     } catch (blobError) {
       console.error("Failed to save tokens to Blobs:", blobError)
+      // Local setup copies the tokens into .env by hand, and the code is
+      // already spent, so development still gets them when the save fails.
+      if (isDev) return json({ ok: true, saved: false, ...data }, 200)
       return json(
         {
           error:

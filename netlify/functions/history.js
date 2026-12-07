@@ -62,10 +62,13 @@ async function fetchHistory(accessToken) {
         `Trakt API blocked (status ${failedRes.status}) — possible Cloudflare challenge`,
       )
     }
+    // Log Trakt's reply here; the thrown message reaches the public response.
     const errorText = await failedRes.text()
-    throw new Error(
-      `Failed to fetch history (${failedRes.status}): ${errorText}`,
+    console.error(
+      `Trakt history error body (${failedRes.status}):`,
+      errorText.slice(0, 500),
     )
+    throw new Error(`Failed to fetch history (${failedRes.status})`)
   }
 
   const [episodes, movies] = await Promise.all([
