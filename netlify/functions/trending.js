@@ -2,63 +2,14 @@
 // "Now Trending" deck: aggregates Wikipedia's daily most-viewed articles over
 // the last 14 complete days into a Heads Up-friendly word list.
 
+import {
+  DAYS_TO_FETCH,
+  START_OFFSET_DAYS,
+  dateParts,
+  rankWords,
+} from "./lib/trending.js"
+
 const USER_AGENT = "brendanreed-site/1.0"
-const DAYS_TO_FETCH = 14
-const START_OFFSET_DAYS = 2 // skip the last 2 days — pageview data isn't final yet
-const TOP_N = 80
-const MAX_TITLE_LENGTH = 40
-
-const NAMESPACE_RE =
-  /^(Special|Wikipedia|Portal|File|Help|Template|Category|Talk|User|Draft|Module|MediaWiki|Book|TimedText):/i
-const DEATHS_IN_RE = /^Deaths_in_/i
-const BARE_YEAR_RE = /^\d{3,4}$/
-const YEAR_IN_RE = /^\d{3,4}_in_/i
-const LIST_OF_RE = /^List_of_/i
-const DISAMBIGUATION_RE = /\(disambiguation\)/i
-const MONTH_DAY_RE =
-  /^(January|February|March|April|May|June|July|August|September|October|November|December)_\d{1,2}$/i
-
-// Wikipedia's daily top-viewed list reliably contains a handful of
-// sex-related articles; keep the deck family-friendly. Most terms are
-// matched as word-start prefixes (to also catch "sexual", "pornographic",
-// etc.); "anal" needs a trailing boundary too, or it would flag "analysis".
-const BLOCKLIST_PREFIXES = [
-  "sex",
-  "porn",
-  "xxx",
-  "penis",
-  "vagina",
-  "erotic",
-  "incest",
-  "hentai",
-  "nude",
-  "naked",
-  "onlyfans",
-  "orgasm",
-  "fetish",
-  "masturbat",
-  "prostitut",
-  "cuckold",
-  "bdsm",
-]
-const BLOCKLIST_RE = new RegExp(
-  "\\banal\\b|\\b(?:" + BLOCKLIST_PREFIXES.join("|") + ")",
-  "i",
-)
-
-function pad(n) {
-  return String(n).padStart(2, "0")
-}
-
-function dateParts(daysAgo) {
-  const d = new Date()
-  d.setUTCDate(d.getUTCDate() - daysAgo)
-  return {
-    year: d.getUTCFullYear(),
-    month: pad(d.getUTCMonth() + 1),
-    day: pad(d.getUTCDate()),
-  }
-}
 
 async function fetchDay(daysAgo) {
   const { year, month, day } = dateParts(daysAgo)
@@ -79,24 +30,6 @@ async function fetchDay(daysAgo) {
   }
 }
 
-function isGameFriendly(rawTitle) {
-  if (!rawTitle) return false
-  if (rawTitle === "Main_Page") return false
-  if (NAMESPACE_RE.test(rawTitle)) return false
-  if (DEATHS_IN_RE.test(rawTitle)) return false
-  if (BARE_YEAR_RE.test(rawTitle)) return false
-  if (YEAR_IN_RE.test(rawTitle)) return false
-  if (LIST_OF_RE.test(rawTitle)) return false
-  if (DISAMBIGUATION_RE.test(rawTitle)) return false
-  if (MONTH_DAY_RE.test(rawTitle)) return false
-  return true
-}
-
-function cleanTitle(rawTitle) {
-  const withoutParenthetical = rawTitle.replace(/\s*\([^)]*\)\s*$/, "")
-  return withoutParenthetical.replace(/_/g, " ").trim()
-}
-
 async function buildTrendingWords() {
   const offsets = Array.from(
     { length: DAYS_TO_FETCH },
@@ -104,21 +37,7 @@ async function buildTrendingWords() {
   )
   const days = await Promise.all(offsets.map(fetchDay))
 
-  const totals = new Map() // rawTitle -> aggregate views
-  for (const articles of days) {
-    for (const { article, views } of articles) {
-      if (!isGameFriendly(article)) continue
-      const cleaned = cleanTitle(article)
-      if (!cleaned || cleaned.length > MAX_TITLE_LENGTH) continue
-      if (BLOCKLIST_RE.test(cleaned)) continue
-      totals.set(cleaned, (totals.get(cleaned) || 0) + (views || 0))
-    }
-  }
-
-  return [...totals.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, TOP_N)
-    .map(([title]) => title)
+  return rankWords(days)
 }
 
 export default async function handler(req) {
@@ -131,6 +50,20 @@ export default async function handler(req) {
 
   try {
     const words = await buildTrendingWords()
+    if (words.length === 0) {
+      // Don't let the CDN cache an empty deck: the client treats it as an
+      // error, and a retry has to be able to succeed.
+      return new Response(
+        JSON.stringify({ message: "No trending data available" }),
+        {
+          status: 502,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+          },
+        },
+      )
+    }
     return new Response(
       JSON.stringify({ updated: new Date().toISOString(), words }),
       {
@@ -148,7 +81,10 @@ export default async function handler(req) {
       JSON.stringify({ message: error.message || "Internal server error" }),
       {
         status: 500,
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        },
       },
     )
   }
