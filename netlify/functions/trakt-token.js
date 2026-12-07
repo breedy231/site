@@ -1,6 +1,15 @@
 // netlify/functions/trakt-token.js
+// Trakt OAuth code exchange. Replaces the site's stored Trakt tokens, so it is
+// key-gated: the X-Tracker-Key header must match the TRACKER_KEY env var.
 
+import { isAuthedForWrite } from "./lib/tracker-key.js"
 import { saveTokens } from "./lib/trakt-tokens.js"
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  })
 
 export default async function handler(req) {
   // Handle preflight request
@@ -16,14 +25,20 @@ export default async function handler(req) {
   }
 
   if (req.method !== "POST") {
-    return new Response(
-      JSON.stringify({ message: `Method ${req.method} not allowed` }),
-      {
-        status: 405,
-        headers: { "Content-Type": "application/json" },
-      },
-    )
+    return json({ message: `Method ${req.method} not allowed` }, 405)
   }
+
+  // Auth comes first: nothing below (body parsing, the Trakt call, the Blobs
+  // write) runs without the key. No key configured means nobody gets in; that
+  // gets its own status so the page can tell it apart from a wrong passphrase.
+  const auth = isAuthedForWrite(req)
+  if (!auth.configured) {
+    console.error(
+      "trakt-token: TRACKER_KEY is not set; rejecting all requests. Set it in the Netlify environment to allow Trakt re-authentication.",
+    )
+    return json({ error: "Not configured" }, 503)
+  }
+  if (!auth.ok) return json({ error: "Unauthorized" }, 401)
 
   try {
     // Parse JSON body for modern Netlify functions
@@ -31,42 +46,30 @@ export default async function handler(req) {
     const { code } = body
 
     if (!code) {
-      console.log("Missing authorization code in request:", body)
-      return new Response(
-        JSON.stringify({ message: "Missing authorization code" }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        },
-      )
+      return json({ message: "Missing authorization code" }, 400)
     }
 
-    console.log("Exchanging code for token...", code.substring(0, 10) + "...") // Debug log
-    console.log("Environment NODE_ENV:", process.env.NODE_ENV) // Debug log
-
     // Get the current host from the request headers
-    const host = req.headers.get("host")
+    const host = req.headers.get("host") || new URL(req.url).host
     const protocol = req.headers.get("x-forwarded-proto") || "https"
     const currentOrigin = `${protocol}://${host}`
 
-    const redirectUri =
-      process.env.NODE_ENV === "development"
-        ? "http://localhost:4321/callback/oauth"
-        : `${currentOrigin}/callback/oauth`
+    const isDev = process.env.NODE_ENV === "development"
+    const redirectUri = isDev
+      ? "http://localhost:4321/callback/oauth"
+      : `${currentOrigin}/callback/oauth`
 
-    console.log("Using redirect URI:", redirectUri) // Debug log
     const clientId =
       process.env.TRAKT_CLIENT_ID || process.env.GATSBY_TRAKT_CLIENT_ID
     const clientSecret =
       process.env.TRAKT_CLIENT_SECRET || process.env.GATSBY_TRAKT_CLIENT_SECRET
 
-    console.log("Using client ID:", clientId?.substring(0, 10) + "...") // Debug log
-    console.log("Client secret exists:", !!clientSecret) // Debug log
-
     const response = await fetch("https://api.trakt.tv/oauth/token", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        // Cloudflare blocks Trakt requests that have no User-Agent.
+        "User-Agent": "brendanreed-site/1.0",
       },
       body: JSON.stringify({
         code,
@@ -77,10 +80,31 @@ export default async function handler(req) {
       }),
     })
 
-    const data = await response.json()
+    // Trakt (or Cloudflare in front of it) can answer with an HTML page. That
+    // is not a verdict on the code, so the same code can be sent again.
+    let data = null
+    try {
+      data = JSON.parse(await response.text())
+    } catch {
+      data = null
+    }
+    if (!data || typeof data !== "object") {
+      console.error(
+        "trakt-token: Trakt sent a non-JSON reply, status",
+        response.status,
+      )
+      return json(
+        {
+          error:
+            "Trakt sent a reply we could not read, so nothing was saved. The sign-in code was probably not used up: try again.",
+          retry: true,
+        },
+        502,
+      )
+    }
 
     if (!response.ok) {
-      console.error("Trakt API error:", response.status, data) // Debug log
+      console.error("Trakt API error:", response.status, data.error)
       throw new Error(
         data.error_description ||
           data.error ||
@@ -88,7 +112,13 @@ export default async function handler(req) {
       )
     }
 
-    console.log("Token exchange successful") // Debug log
+    if (!data.access_token || !data.refresh_token) {
+      console.error("trakt-token: Trakt's reply had no tokens")
+      return json(
+        { error: "Trakt's reply had no tokens, so nothing was saved." },
+        502,
+      )
+    }
 
     // Persist tokens to Blobs so history.js can use them immediately
     try {
@@ -96,18 +126,23 @@ export default async function handler(req) {
       console.log("Tokens saved to Blobs store")
     } catch (blobError) {
       console.error("Failed to save tokens to Blobs:", blobError)
-      // Still return success — tokens are in the response for manual fallback
+      // Local setup copies the tokens into .env by hand, and the code is
+      // already spent, so development still gets them when the save fails.
+      if (isDev) return json({ ok: true, saved: false, ...data }, 200)
+      return json(
+        {
+          error:
+            "Exchanged with Trakt but the tokens were not saved. Re-authenticate from /now?admin.",
+        },
+        500,
+      )
     }
 
-    return new Response(JSON.stringify(data), {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-    })
+    // The tokens stay on the server. Local development gets them back so they
+    // can be copied into .env, as before.
+    return json(isDev ? { ok: true, ...data } : { ok: true })
   } catch (error) {
     console.error("Token exchange error:", error)
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    })
+    return json({ error: error.message }, 500)
   }
 }
