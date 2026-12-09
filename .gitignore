@@ -75,3 +75,7 @@ yarn-error.log
 
 # Local Netlify folder
 .netlify
+
+# Local dev TLS certs (generate with mkcert if needed; never commit)
+certificates/
+mobile_screenshot.png
