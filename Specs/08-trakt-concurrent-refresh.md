@@ -17,8 +17,13 @@ Run after spec 07 (same refresh path). Surface: Netlify function
 
 In:
 
-- `history.js`, the `catch (refreshError)` branch of the refresh block: after
-  logging, call `getTokens()` once more. If it returns tokens whose
+- `history.js`, the refresh block. Today `catch (refreshError)` wraps both
+  `refreshTokens` AND the `fetchHistory` call after a successful refresh, so
+  it would also catch a post-refresh fetch error. Restructure so the re-read
+  happens ONLY when `refreshTokens` itself rejects: put `refreshTokens` in its
+  own `try/catch` (set a `refreshed` value or run the re-read path there) and
+  leave the post-refresh `fetchHistory` outside it. When `refreshTokens`
+  rejects, after logging, call `getTokens()` once more. If it returns tokens whose
   `access_token` differs from the one that just got the 401
   (`tokens.access_token`), call `fetchHistory(latest.access_token)` once and
   continue to the normal success path with that result. Restructure the
@@ -37,9 +42,10 @@ Out:
 
 - Locking or queueing across function instances.
 - `refreshTokens` itself, OAuth setup (`trakt-token.js`), response texts.
-- The existing quirk that an error thrown by the post-refresh `fetchHistory`
-  lands in the same `catch`: leave as is, apart from what the rows below
-  need.
+- Behavior of an error thrown by the post-refresh `fetchHistory` (after a
+  successful refresh): with the restructure it reaches the outer `catch`
+  (500) instead of the refresh-failed 401 branch. That is the one allowed
+  change; the row 5 test (`getTokens` called once) must hold either way.
 - Force-refresh with the tracker key: unchanged. When the stored pair is the
   same as before, it ends in the same 401 as today.
 

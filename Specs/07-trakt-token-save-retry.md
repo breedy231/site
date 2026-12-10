@@ -27,6 +27,11 @@ In:
 - `netlify/functions/lib/trakt-tokens.test.js`: the cases below. Use
   `vi.useFakeTimers()` and `await vi.advanceTimersByTimeAsync(250)` so the
   tests stay fast (the file already restores real timers in `afterEach`).
+  For the rejecting rows, attach the assertion BEFORE advancing the timers
+  (`const p = expect(save()).rejects.toThrow(...)`, then
+  `await vi.advanceTimersByTimeAsync(250)`, then `await p`). Otherwise the
+  promise rejects while no handler is attached and vitest reports an
+  unhandled rejection.
 - Delete the line in `NIGHT_TODOS.md` that starts
   `- netlify/functions/lib/trakt-tokens.js:79`.
 
