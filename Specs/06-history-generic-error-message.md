@@ -38,14 +38,14 @@ Out:
 
 ## Behaviour
 
-| failure                                                    | wanted response                                                                  |
-| ---------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `getTokens()` rejects with `Blobs: store unavailable at X` | 500, `message` is `Internal server error`; body contains neither `Blobs` nor `X` |
-| Trakt `fetch` rejects with `ECONNRESET host.internal`      | 500, `message` is `Internal server error`                                        |
+| failure                                                    | wanted response                                                                                                    |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `getTokens()` rejects with `Blobs: store unavailable at X` | 500, `message` is `Internal server error`; body contains neither `Blobs` nor `X`                                   |
+| Trakt `fetch` rejects with `ECONNRESET host.internal`      | 500, `message` is `Internal server error`                                                                          |
 | Trakt answers 200 with a body that is not valid JSON       | 500, generic message (`response.json()` throws a `SyntaxError` in `fetchHistory`, which reaches the outer `catch`) |
-| Trakt answers 500 (HTML)                                   | unchanged: Cloudflare message                                                    |
-| Trakt answers 500 (JSON/text)                              | unchanged: contains the status, not the body                                     |
-| success, 401 then refresh, no tokens                       | unchanged                                                                        |
+| Trakt answers 500 (HTML)                                   | unchanged: Cloudflare message                                                                                      |
+| Trakt answers 500 (JSON/text)                              | unchanged: contains the status, not the body                                                                       |
+| success, 401 then refresh, no tokens                       | unchanged                                                                                                          |
 
 In every failure row `console.error` is called with the real error (assert
 with the existing spy), and no token value appears in any console call.
