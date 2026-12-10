@@ -1,12 +1,14 @@
 name: Dependabot Auto-Merge
 
-# Use pull_request_target for Dependabot PRs (they run in a fork-like context)
-on:
-  pull_request_target:
-    types:
-      - opened
-      - synchronize
-      - reopened
+# Uses "pull_request" (GitHub's documented pattern for Dependabot), not
+# "pull_request_target". From Dec 6, 2026 every pull_request_target run ended in
+# startup_failure with no change to this file. No PR code is checked out or run
+# here, so the write token below is safe.
+#
+# site is public and main requires the "build" and Netlify preview checks, so
+# "gh pr merge --auto" waits for them. (fitlocal polls CI itself because its
+# repo is private and has no required checks; that is not needed here.)
+on: pull_request
 
 permissions:
   contents: write
@@ -15,11 +17,11 @@ permissions:
 jobs:
   dependabot-auto-merge:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
     steps:
       - name: Dependabot metadata
         id: metadata
-        uses: dependabot/fetch-metadata@v3
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
