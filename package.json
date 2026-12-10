@@ -23,7 +23,7 @@
     "@fontsource/exo-2": "^5.3.0",
     "@fontsource/share-tech-mono": "^5.3.0",
     "@netlify/blobs": "^11.1.12",
-    "astro": "^7.4.13",
+    "astro": "^7.4.14",
     "axios": "^1.21.1",
     "fast-xml-parser": "^5.12.1",
     "framer-motion": "^14.14.0",
