@@ -195,12 +195,87 @@ describe("refreshTokens", () => {
     expect(store.setJSON).not.toHaveBeenCalled()
   })
 
-  it("does not return tokens if the save fails", async () => {
-    fetchMock.mockResolvedValue(
-      trakt({ access_token: "na", refresh_token: "nr" }),
-    )
-    store.setJSON.mockRejectedValue(new Error("blobs down"))
-    await expect(refreshTokens("old")).rejects.toThrow("blobs down")
+  describe("saving the rotated pair", () => {
+    const NEW_ACCESS = "NEW-ACCESS-secret-111"
+    const NEW_REFRESH = "NEW-REFRESH-secret-222"
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+      fetchMock.mockResolvedValue(
+        trakt({ access_token: NEW_ACCESS, refresh_token: NEW_REFRESH }),
+      )
+      vi.spyOn(console, "log").mockImplementation(() => {})
+      vi.spyOn(console, "warn").mockImplementation(() => {})
+      vi.spyOn(console, "error").mockImplementation(() => {})
+    })
+    afterEach(() => vi.restoreAllMocks())
+
+    const consoleText = () =>
+      [console.log, console.warn, console.error]
+        .flatMap(spy => spy.mock.calls.flat())
+        .map(arg =>
+          arg instanceof Error ? `${arg.message}\n${arg.stack}` : arg,
+        )
+        .map(arg => (typeof arg === "string" ? arg : JSON.stringify(arg)))
+        .join(" ")
+
+    function expectNoTokensLogged() {
+      expect(consoleText()).not.toContain(NEW_ACCESS)
+      expect(consoleText()).not.toContain(NEW_REFRESH)
+      expect(consoleText()).not.toContain("old-refresh")
+    }
+
+    it("writes once, without waiting, when the save succeeds", async () => {
+      const result = await refreshTokens("old-refresh")
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+      expect(result.access_token).toBe(NEW_ACCESS)
+      expect(vi.getTimerCount()).toBe(0)
+      expectNoTokensLogged()
+    })
+
+    it("retries once after 250 ms and returns the tokens", async () => {
+      store.setJSON
+        .mockRejectedValueOnce(new Error("blobs hiccup"))
+        .mockResolvedValueOnce(undefined)
+      const p = refreshTokens("old-refresh")
+      await vi.advanceTimersByTimeAsync(249)
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      const result = await p
+      expect(store.setJSON).toHaveBeenCalledTimes(2)
+      expect(store.setJSON.mock.calls[1]).toEqual(store.setJSON.mock.calls[0])
+      expect(store.setJSON.mock.calls[1][1]).toBe(result)
+      expect(result).toMatchObject({
+        access_token: NEW_ACCESS,
+        refresh_token: NEW_REFRESH,
+      })
+      expect(console.error).toHaveBeenCalledTimes(1)
+      expectNoTokensLogged()
+    })
+
+    it("rejects with the second error and does not write a third time", async () => {
+      store.setJSON
+        .mockRejectedValueOnce(new Error("first failure"))
+        .mockRejectedValueOnce(new Error("second failure"))
+      const p = expect(refreshTokens("old-refresh")).rejects.toThrow(
+        "second failure",
+      )
+      await vi.advanceTimersByTimeAsync(250)
+      await p
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(store.setJSON).toHaveBeenCalledTimes(2)
+      expectNoTokensLogged()
+    })
+
+    it("does not return tokens if the save fails", async () => {
+      store.setJSON.mockRejectedValue(new Error("blobs down"))
+      const p = expect(refreshTokens("old-refresh")).rejects.toThrow(
+        "blobs down",
+      )
+      await vi.advanceTimersByTimeAsync(250)
+      await p
+      expect(store.setJSON).toHaveBeenCalledTimes(2)
+    })
   })
 })
 
