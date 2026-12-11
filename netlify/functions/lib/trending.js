@@ -7,6 +7,7 @@ export const DAYS_TO_FETCH = 14
 export const START_OFFSET_DAYS = 2 // skip the last 2 days — pageview data isn't final yet
 export const TOP_N = 80
 export const MAX_TITLE_LENGTH = 40
+export const MIN_DAYS_LOADED = 12 // of DAYS_TO_FETCH; fewer makes a thin deck
 
 const NAMESPACE_RE =
   /^(Special|Wikipedia|Portal|File|Help|Template|Category|Talk|User|Draft|Module|MediaWiki|Book|TimedText):/i
@@ -82,10 +83,21 @@ export function isBlocked(title) {
   return BLOCKLIST_RE.test(title)
 }
 
+// A day that failed to load is null; a day that loaded is an array (maybe empty).
+export function countLoadedDays(days) {
+  return days.filter(Array.isArray).length
+}
+
+export function hasEnoughDays(loaded, min = MIN_DAYS_LOADED) {
+  return loaded >= min
+}
+
 // days: array of per-day article arrays ({ article, views }) -> top titles.
+// Failed days (null) are skipped.
 export function rankWords(days) {
   const totals = new Map() // cleaned title -> aggregate views
   for (const articles of days) {
+    if (!Array.isArray(articles)) continue
     for (const { article, views } of articles) {
       if (!isGameFriendly(article)) continue
       const cleaned = cleanTitle(article)

@@ -6,6 +6,8 @@ import { getStore } from "@netlify/blobs"
 const STORE_NAME = "trakt-auth"
 const TOKEN_KEY = "tokens"
 
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
 function getTokenStore() {
   return getStore(STORE_NAME, { consistency: "strong" })
 }
@@ -80,7 +82,15 @@ export async function refreshTokens(currentRefreshToken) {
   }
 
   const store = getTokenStore()
-  await store.setJSON(TOKEN_KEY, tokens)
+  try {
+    await store.setJSON(TOKEN_KEY, tokens)
+  } catch {
+    // Trakt already rotated the refresh token, so a lost save locks the site
+    // out until manual re-auth. Retry once; never log token values.
+    console.error("Trakt token save failed, retrying once")
+    await sleep(250)
+    await store.setJSON(TOKEN_KEY, tokens)
+  }
 
   return tokens
 }

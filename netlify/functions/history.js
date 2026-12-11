@@ -39,6 +39,15 @@ async function getTMDBImage(type, id) {
   }
 }
 
+// Messages written for the public response. Any other error that reaches the
+// outer catch is logged but answered with a fixed message.
+class PublicError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = "PublicError"
+  }
+}
+
 async function fetchHistory(accessToken) {
   const headers = traktHeaders(accessToken)
 
@@ -61,17 +70,17 @@ async function fetchHistory(accessToken) {
     const failedRes = !episodesRes.ok ? episodesRes : moviesRes
     const contentType = failedRes.headers.get("content-type") || ""
     if (contentType.includes("text/html")) {
-      throw new Error(
+      throw new PublicError(
         `Trakt API blocked (status ${failedRes.status}) — possible Cloudflare challenge`,
       )
     }
-    // Log Trakt's reply here; the thrown message reaches the public response.
+    // Log Trakt's reply here; the thrown PublicError message is shown publicly.
     const errorText = await failedRes.text()
     console.error(
       `Trakt history error body (${failedRes.status}):`,
       errorText.slice(0, 500),
     )
-    throw new Error(`Failed to fetch history (${failedRes.status})`)
+    throw new PublicError(`Failed to fetch history (${failedRes.status})`)
   }
 
   const [episodes, movies] = await Promise.all([
@@ -94,6 +103,14 @@ async function enrichWithPosters(episodes, movies) {
     episodes: episodes.map((ep, i) => ({ ...ep, image: showImages[i] })),
     movies: movies.map((mv, i) => ({ ...mv, image: movieImages[i] })),
   }
+}
+
+// The message is fixed text: Trakt's replies stay in the function log.
+function authRequired(message) {
+  return new Response(JSON.stringify({ message, authRequired: true }), {
+    status: 401,
+    headers: { "Content-Type": "application/json" },
+  })
 }
 
 export default async function handler(req) {
@@ -139,37 +156,36 @@ export default async function handler(req) {
     // Auto-refresh on 401 and retry once
     if (result.authFailed) {
       console.log("Trakt token expired or force-refresh — attempting refresh")
+      let fresh
       try {
-        const newTokens = await refreshTokens(tokens.refresh_token)
+        fresh = await refreshTokens(tokens.refresh_token)
         console.log("Token refresh succeeded, retrying fetch")
-        result = await fetchHistory(newTokens.access_token)
-
-        if (result.authFailed) {
-          return new Response(
-            JSON.stringify({
-              message:
-                "Auth still failing after token refresh. Manual re-auth required.",
-              authRequired: true,
-            }),
-            {
-              status: 401,
-              headers: { "Content-Type": "application/json" },
-            },
-          )
-        }
       } catch (refreshError) {
         console.error("Token refresh failed:", refreshError)
-        return new Response(
-          JSON.stringify({
-            // Trakt's reply is in the function log above, not in this
-            // public response.
-            message: "Token refresh failed. Manual re-auth required.",
-            authRequired: true,
-          }),
-          {
-            status: 401,
-            headers: { "Content-Type": "application/json" },
-          },
+        // Trakt rotates the refresh token, so a concurrent request that
+        // refreshed first makes this one fail. If the store now holds a
+        // different pair, use it (once, no loop).
+        try {
+          const latest = await getTokens()
+          if (
+            latest?.access_token &&
+            latest.access_token !== tokens.access_token
+          ) {
+            console.log("Using tokens saved by a concurrent refresh")
+            fresh = latest
+          }
+        } catch (rereadError) {
+          console.error("Re-reading tokens failed:", rereadError)
+        }
+        if (!fresh) {
+          return authRequired("Token refresh failed. Manual re-auth required.")
+        }
+      }
+
+      result = await fetchHistory(fresh.access_token)
+      if (result.authFailed) {
+        return authRequired(
+          "Auth still failing after token refresh. Manual re-auth required.",
         )
       }
     }
@@ -190,7 +206,10 @@ export default async function handler(req) {
     console.error("Error fetching history:", error)
     return new Response(
       JSON.stringify({
-        message: error.message || "Internal server error",
+        message:
+          error instanceof PublicError
+            ? error.message
+            : "Internal server error",
       }),
       {
         status: 500,

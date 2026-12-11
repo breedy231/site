@@ -5,12 +5,16 @@
 import {
   DAYS_TO_FETCH,
   START_OFFSET_DAYS,
+  countLoadedDays,
   dateParts,
+  hasEnoughDays,
   rankWords,
 } from "./lib/trending.js"
 
 const USER_AGENT = "brendanreed-site/1.0"
 
+// Resolves to the day's article array (possibly empty), or null if the day
+// could not be loaded.
 async function fetchDay(daysAgo) {
   const { year, month, day } = dateParts(daysAgo)
   const url = `https://wikimedia.org/api/rest_v1/metrics/pageviews/top/en.wikipedia/all-access/${year}/${month}/${day}`
@@ -18,7 +22,7 @@ async function fetchDay(daysAgo) {
     const res = await fetch(url, {
       headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
     })
-    if (!res.ok) return []
+    if (!res.ok) return null
     const data = await res.json()
     return data?.items?.[0]?.articles || []
   } catch (error) {
@@ -26,7 +30,7 @@ async function fetchDay(daysAgo) {
       `trending: failed to fetch pageviews for ${year}-${month}-${day}`,
       error,
     )
-    return []
+    return null
   }
 }
 
@@ -37,7 +41,7 @@ async function buildTrendingWords() {
   )
   const days = await Promise.all(offsets.map(fetchDay))
 
-  return rankWords(days)
+  return { words: rankWords(days), loadedDays: countLoadedDays(days) }
 }
 
 export default async function handler(req) {
@@ -49,7 +53,7 @@ export default async function handler(req) {
   }
 
   try {
-    const words = await buildTrendingWords()
+    const { words, loadedDays } = await buildTrendingWords()
     if (words.length === 0) {
       // Don't let the CDN cache an empty deck: the client treats it as an
       // error, and a retry has to be able to succeed.
@@ -57,6 +61,19 @@ export default async function handler(req) {
         JSON.stringify({ message: "No trending data available" }),
         {
           status: 502,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+          },
+        },
+      )
+    }
+    if (!hasEnoughDays(loadedDays)) {
+      // Too many days failed: a thin deck must not be cached for 6 hours.
+      return new Response(
+        JSON.stringify({ message: "Trending data incomplete" }),
+        {
+          status: 503,
           headers: {
             "Content-Type": "application/json",
             "Cache-Control": "no-store",
