@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
+  MIN_DAYS_LOADED,
   cleanTitle,
+  countLoadedDays,
   dateParts,
+  hasEnoughDays,
   isBlocked,
   isGameFriendly,
   rankWords,
@@ -153,6 +156,43 @@ describe("rankWords", () => {
   })
 })
 
+describe("rankWords with failed days", () => {
+  it("skips null (failed) days", () => {
+    expect(rankWords([null, [{ article: "A", views: 2 }], null, []])).toEqual([
+      "A",
+    ])
+  })
+
+  it("returns [] when every day failed", () => {
+    expect(rankWords([null, null])).toEqual([])
+  })
+})
+
+describe("countLoadedDays", () => {
+  it("counts arrays, including empty ones, and not null or other values", () => {
+    expect(countLoadedDays([[], [{}], null, undefined, {}, "x", 3])).toBe(2)
+  })
+
+  it("is 0 for no days", () => {
+    expect(countLoadedDays([])).toBe(0)
+  })
+})
+
+describe("hasEnoughDays", () => {
+  it("uses a minimum of 12 by default", () => {
+    expect(MIN_DAYS_LOADED).toBe(12)
+    expect(hasEnoughDays(11)).toBe(false)
+    expect(hasEnoughDays(12)).toBe(true)
+    expect(hasEnoughDays(14)).toBe(true)
+    expect(hasEnoughDays(0)).toBe(false)
+  })
+
+  it("takes an explicit minimum", () => {
+    expect(hasEnoughDays(3, 4)).toBe(false)
+    expect(hasEnoughDays(4, 4)).toBe(true)
+  })
+})
+
 describe("handler", () => {
   const NOW = new Date("2026-12-06T10:00:00Z")
   let fetchMock
@@ -221,6 +261,63 @@ describe("handler", () => {
     const body = await res.json()
     expect(body.words).toEqual(["Good Word"])
     expect(typeof body.updated).toBe("string")
+  })
+
+  // The 14 requests are issued synchronously in order: fail the first n.
+  const failFirst = n => {
+    let i = 0
+    fetchMock.mockImplementation(async () => {
+      i++
+      if (i <= n) return { ok: false, status: 500 }
+      return ok([{ article: "Good_Word", views: 3 }])
+    })
+  }
+
+  it.each([
+    [0, 14],
+    [2, 12],
+  ])("answers 200 and caches with %i failed days (%i loaded)", async n => {
+    failFirst(n)
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Cache-Control")).toContain("s-maxage=21600")
+    expect((await res.json()).words).toEqual(["Good Word"])
+  })
+
+  it.each([
+    [3, 11],
+    [13, 1],
+  ])("answers 503 no-store with %i failed days (%i loaded)", async n => {
+    failFirst(n)
+    const res = await get()
+    expect(res.status).toBe(503)
+    expect(res.headers.get("Cache-Control")).toBe("no-store")
+    expect(await res.json()).toEqual({ message: "Trending data incomplete" })
+  })
+
+  it("counts a thrown request as a failed day", async () => {
+    let i = 0
+    fetchMock.mockImplementation(async () => {
+      i++
+      if (i <= 3) throw new Error("network down")
+      return ok([{ article: "Good_Word", views: 3 }])
+    })
+    expect((await get()).status).toBe(503)
+  })
+
+  it("counts days that answer with no articles as loaded", async () => {
+    for (let i = 0; i < 3; i++) {
+      fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+    }
+    fetchMock.mockResolvedValue(ok([{ article: "Good_Word", views: 3 }]))
+    expect((await get()).status).toBe(200)
+  })
+
+  it("answers 502 (not 503) when all 14 days failed", async () => {
+    failFirst(14)
+    const res = await get()
+    expect(res.status).toBe(502)
+    expect(await res.json()).toEqual({ message: "No trending data available" })
   })
 
   it("answers 502 with no-store when there is no usable data", async () => {
