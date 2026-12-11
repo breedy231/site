@@ -166,8 +166,7 @@ describe("history basics", () => {
     const res = await handler(get())
     expect(res.status).toBe(500)
     expect(res.headers.get("Content-Type")).toBe("application/json")
-    // Shape only: what the message says is not pinned here (see NIGHT_TODOS.md).
-    expect(typeof (await res.json()).message).toBe("string")
+    expect(await res.json()).toEqual({ message: "Internal server error" })
   })
 
   it("fetches episodes and movies with the Trakt headers", async () => {
@@ -366,5 +365,96 @@ describe("history Trakt errors", () => {
     expect(console.error.mock.calls.flat().join(" ")).toContain(
       "upstream-detail-RAW",
     )
+  })
+})
+
+describe("history internal errors stay out of the public 500", () => {
+  const SECRET_ACCESS = "ACCESS-SECRET-aaa111"
+  const SECRET_REFRESH = "REFRESH-SECRET-bbb222"
+
+  beforeEach(() => {
+    vi.stubEnv("TMDB_API_KEY", "")
+    vi.stubEnv("GATSBY_TMDB_API_KEY", "")
+    getTokens.mockResolvedValue({
+      access_token: SECRET_ACCESS,
+      refresh_token: SECRET_REFRESH,
+    })
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  const loggedText = () =>
+    [console.log, console.error]
+      .flatMap(spy => spy.mock.calls.flat())
+      .map(arg => (arg instanceof Error ? `${arg.message}\n${arg.stack}` : arg))
+      .join(" ")
+
+  async function expectGeneric500(res) {
+    expect(res.status).toBe(500)
+    expect(res.headers.get("Content-Type")).toBe("application/json")
+    const text = await res.text()
+    expect(JSON.parse(text)).toEqual({ message: "Internal server error" })
+    expect(text).not.toContain(SECRET_ACCESS)
+    expect(text).not.toContain(SECRET_REFRESH)
+    return text
+  }
+
+  it("hides a Blobs failure from getTokens()", async () => {
+    getTokens.mockRejectedValue(new Error("Blobs: store unavailable at X"))
+    const text = await expectGeneric500(await handler(get()))
+    expect(text).not.toContain("Blobs")
+    expect(text).not.toContain("store unavailable")
+    expect(loggedText()).toContain("Blobs: store unavailable at X")
+    expect(loggedText()).not.toContain(SECRET_ACCESS)
+  })
+
+  it("hides a network error from the Trakt fetch", async () => {
+    fetchMock.mockRejectedValue(new Error("ECONNRESET host.internal"))
+    const text = await expectGeneric500(await handler(get()))
+    expect(text).not.toContain("ECONNRESET")
+    expect(text).not.toContain("host.internal")
+    expect(loggedText()).toContain("ECONNRESET host.internal")
+    expect(loggedText()).not.toContain(SECRET_ACCESS)
+    expect(loggedText()).not.toContain(SECRET_REFRESH)
+  })
+
+  it("hides the parse error when Trakt answers 200 with invalid JSON", async () => {
+    routeFetch({
+      episodes: () => new Response("not json {", { status: 200 }),
+    })
+    const text = await expectGeneric500(await handler(get()))
+    expect(text).not.toMatch(/JSON|token|Unexpected/i)
+    expect(console.error).toHaveBeenCalled()
+    expect(loggedText()).not.toContain(SECRET_ACCESS)
+    expect(loggedText()).not.toContain(SECRET_REFRESH)
+  })
+
+  it("still shows the public Cloudflare message and logs it", async () => {
+    routeFetch({
+      movies: () =>
+        new Response("<html></html>", {
+          status: 503,
+          headers: { "content-type": "text/html" },
+        }),
+    })
+    const res = await handler(get())
+    expect(res.status).toBe(500)
+    expect((await res.json()).message).toBe(
+      "Trakt API blocked (status 503) \u2014 possible Cloudflare challenge",
+    )
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it("still shows the status for a non-HTML Trakt failure", async () => {
+    routeFetch({
+      episodes: () =>
+        new Response("detail", {
+          status: 502,
+          headers: { "content-type": "application/json" },
+        }),
+    })
+    const res = await handler(get())
+    expect(res.status).toBe(500)
+    expect((await res.json()).message).toBe("Failed to fetch history (502)")
+    expect(console.error).toHaveBeenCalled()
   })
 })

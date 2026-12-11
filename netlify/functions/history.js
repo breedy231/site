@@ -39,6 +39,15 @@ async function getTMDBImage(type, id) {
   }
 }
 
+// Messages written for the public response. Any other error that reaches the
+// outer catch is logged but answered with a fixed message.
+class PublicError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = "PublicError"
+  }
+}
+
 async function fetchHistory(accessToken) {
   const headers = traktHeaders(accessToken)
 
@@ -61,17 +70,17 @@ async function fetchHistory(accessToken) {
     const failedRes = !episodesRes.ok ? episodesRes : moviesRes
     const contentType = failedRes.headers.get("content-type") || ""
     if (contentType.includes("text/html")) {
-      throw new Error(
+      throw new PublicError(
         `Trakt API blocked (status ${failedRes.status}) — possible Cloudflare challenge`,
       )
     }
-    // Log Trakt's reply here; the thrown message reaches the public response.
+    // Log Trakt's reply here; the thrown PublicError message is shown publicly.
     const errorText = await failedRes.text()
     console.error(
       `Trakt history error body (${failedRes.status}):`,
       errorText.slice(0, 500),
     )
-    throw new Error(`Failed to fetch history (${failedRes.status})`)
+    throw new PublicError(`Failed to fetch history (${failedRes.status})`)
   }
 
   const [episodes, movies] = await Promise.all([
@@ -190,7 +199,10 @@ export default async function handler(req) {
     console.error("Error fetching history:", error)
     return new Response(
       JSON.stringify({
-        message: error.message || "Internal server error",
+        message:
+          error instanceof PublicError
+            ? error.message
+            : "Internal server error",
       }),
       {
         status: 500,
