@@ -1,7 +1,5 @@
 - netlify/functions/trending.js:16 — a partial Wikipedia outage (e.g. 13 of 14 days fail) still returns 200 and is CDN-cached for 6h; consider a minimum-days threshold (needs a spec).
-- netlify/functions/history.js:~125 — two concurrent requests that both hit 401 both refresh with the same refresh token; the second can fail and show "Manual re-auth required" to that visitor. Consider re-reading the store before refreshing.
 - netlify/functions/steam.js:80 — a 403 from GetRecentlyPlayedGames throws (502, or stale cache) although the header says private profiles are not an error (achievements 403 is handled); unverified whether Steam ever returns 403 there. Pinned as-is in lib/steam.test.js.
 - netlify/functions/steam.js:48 — a 403/401 from GetPlayerAchievements is reported as "private profile", but Steam also answers 403 for a bad or revoked STEAM_API_KEY, which would be silently hidden as a warning. Pinned as-is in lib/steam.test.js.
 - netlify/functions/trending.js:81 — the catch echoes error.message in a public 500, same leak pattern fixed in history.js (spec 06).
 - netlify/functions/trakt-token.js:146 — the catch returns { error: error.message } on the OAuth exchange, same leak pattern as history.js (spec 06); check whether it is key-gated before deciding.
-- netlify/functions/history.js:~155 — the post-refresh fetchHistory sits inside the refresh try, so a Trakt/Cloudflare error there is shown as "Token refresh failed. Manual re-auth required." (spec 08 restructures this).

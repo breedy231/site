@@ -105,6 +105,14 @@ async function enrichWithPosters(episodes, movies) {
   }
 }
 
+// The message is fixed text: Trakt's replies stay in the function log.
+function authRequired(message) {
+  return new Response(JSON.stringify({ message, authRequired: true }), {
+    status: 401,
+    headers: { "Content-Type": "application/json" },
+  })
+}
+
 export default async function handler(req) {
   if (req.method !== "GET") {
     return new Response(JSON.stringify({ message: "Method not allowed" }), {
@@ -148,37 +156,36 @@ export default async function handler(req) {
     // Auto-refresh on 401 and retry once
     if (result.authFailed) {
       console.log("Trakt token expired or force-refresh — attempting refresh")
+      let fresh
       try {
-        const newTokens = await refreshTokens(tokens.refresh_token)
+        fresh = await refreshTokens(tokens.refresh_token)
         console.log("Token refresh succeeded, retrying fetch")
-        result = await fetchHistory(newTokens.access_token)
-
-        if (result.authFailed) {
-          return new Response(
-            JSON.stringify({
-              message:
-                "Auth still failing after token refresh. Manual re-auth required.",
-              authRequired: true,
-            }),
-            {
-              status: 401,
-              headers: { "Content-Type": "application/json" },
-            },
-          )
-        }
       } catch (refreshError) {
         console.error("Token refresh failed:", refreshError)
-        return new Response(
-          JSON.stringify({
-            // Trakt's reply is in the function log above, not in this
-            // public response.
-            message: "Token refresh failed. Manual re-auth required.",
-            authRequired: true,
-          }),
-          {
-            status: 401,
-            headers: { "Content-Type": "application/json" },
-          },
+        // Trakt rotates the refresh token, so a concurrent request that
+        // refreshed first makes this one fail. If the store now holds a
+        // different pair, use it (once, no loop).
+        try {
+          const latest = await getTokens()
+          if (
+            latest?.access_token &&
+            latest.access_token !== tokens.access_token
+          ) {
+            console.log("Using tokens saved by a concurrent refresh")
+            fresh = latest
+          }
+        } catch (rereadError) {
+          console.error("Re-reading tokens failed:", rereadError)
+        }
+        if (!fresh) {
+          return authRequired("Token refresh failed. Manual re-auth required.")
+        }
+      }
+
+      result = await fetchHistory(fresh.access_token)
+      if (result.authFailed) {
+        return authRequired(
+          "Auth still failing after token refresh. Manual re-auth required.",
         )
       }
     }

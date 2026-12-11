@@ -316,6 +316,117 @@ describe("history 401 and refresh", () => {
     expect(console.error).toHaveBeenCalled()
   })
 
+  describe("when the refresh fails (another request may have saved a pair)", () => {
+    const OTHER = { access_token: "other", refresh_token: "r-other" }
+    // Trakt: 401 for the "old" token, fresh data for anything else.
+    const oldExpired = () => {
+      const only = init =>
+        init.headers.Authorization === "Bearer old" ? expired() : null
+      routeFetch({
+        episodes: init => only(init) ?? json(EPISODES),
+        movies: init => only(init) ?? json(MOVIES),
+      })
+    }
+    const expectReauth401 = async res => {
+      expect(res.status).toBe(401)
+      const body = await res.json()
+      expect(body.authRequired).toBe(true)
+      expect(body.message).toMatch(/Manual re-auth required/)
+    }
+
+    beforeEach(() => {
+      refreshTokens.mockRejectedValue(new Error("invalid_grant-RAW"))
+      getTokens.mockReset()
+      getTokens.mockResolvedValueOnce({
+        access_token: "old",
+        refresh_token: "r-old",
+      })
+    })
+
+    it("uses a newer pair another request saved", async () => {
+      getTokens.mockResolvedValueOnce(OTHER)
+      oldExpired()
+      const res = await handler(get())
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ tv: EPISODES, movies: MOVIES })
+      expect(refreshTokens).toHaveBeenCalledTimes(1)
+      expect(getTokens).toHaveBeenCalledTimes(2)
+      const retry = traktCalls().filter(
+        ([, init]) => init.headers.Authorization === "Bearer other",
+      )
+      expect(retry).toHaveLength(2)
+    })
+
+    it("answers 401 when the store still holds the same access token", async () => {
+      getTokens.mockResolvedValueOnce({
+        access_token: "old",
+        refresh_token: "r-old",
+      })
+      oldExpired()
+      await expectReauth401(await handler(get()))
+      expect(getTokens).toHaveBeenCalledTimes(2)
+      expect(traktCalls()).toHaveLength(2) // no retry fetch
+    })
+
+    it("answers 401 when the re-read returns null", async () => {
+      getTokens.mockResolvedValueOnce(null)
+      oldExpired()
+      await expectReauth401(await handler(get()))
+    })
+
+    it("answers 401 when the re-read throws", async () => {
+      getTokens.mockRejectedValueOnce(new Error("Blobs: down-RAW"))
+      oldExpired()
+      const res = await handler(get())
+      await expectReauth401(res)
+    })
+
+    it("answers 401 without looping when the re-read pair is rejected too", async () => {
+      getTokens.mockResolvedValueOnce(OTHER)
+      routeFetch({ episodes: expired, movies: expired })
+      await expectReauth401(await handler(get()))
+      expect(refreshTokens).toHaveBeenCalledTimes(1)
+      expect(getTokens).toHaveBeenCalledTimes(2)
+      expect(traktCalls()).toHaveLength(4) // old x2, other x2
+    })
+
+    it("does not echo error text from the failed refresh or re-read", async () => {
+      getTokens.mockRejectedValueOnce(new Error("Blobs: down-RAW"))
+      oldExpired()
+      const text = await (await handler(get())).text()
+      expect(text).not.toContain("invalid_grant-RAW")
+      expect(text).not.toContain("down-RAW")
+    })
+  })
+
+  it("does not re-read the store when the refresh succeeds", async () => {
+    routeFetch({
+      episodes: init =>
+        init.headers.Authorization === "Bearer old"
+          ? expired()
+          : json(EPISODES),
+      movies: init =>
+        init.headers.Authorization === "Bearer old" ? expired() : json(MOVIES),
+    })
+    const res = await handler(get())
+    expect(res.status).toBe(200)
+    expect(getTokens).toHaveBeenCalledTimes(1)
+  })
+
+  it("answers the fixed 500 when the fetch after a successful refresh throws", async () => {
+    routeFetch({
+      episodes: init => {
+        if (init.headers.Authorization === "Bearer old") return expired()
+        throw new Error("ECONNRESET host.internal")
+      },
+      movies: init =>
+        init.headers.Authorization === "Bearer old" ? expired() : json(MOVIES),
+    })
+    const res = await handler(get())
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ message: "Internal server error" })
+  })
+
   it("force-refresh (with the key) skips the first fetch", async () => {
     routeFetch()
     const res = await handler(get("?force-refresh=true", KEY))
