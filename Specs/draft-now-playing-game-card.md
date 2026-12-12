@@ -28,6 +28,13 @@ client:load />` with no props and `NowPage.jsx` mentions no games. The
    did not want game activity on `/now`. Decided 2026-12-10 that he wants it,
    so this should be fine; just confirm that is still true.
 
+## Already split out
+
+The pure selector is now ready spec 16 (`16-playing-game-selector.md`):
+`pickPlayingGame(games, progressBySlug, now)` in `selectors.js`, with tests,
+reading `updatedAt` from each progress record. When this draft becomes a
+spec, drop the selector bullet below and only wire it up.
+
 ## Goal
 
 Source: GitHub issue #260. `/now` shows Reading, Watching and Listening;
