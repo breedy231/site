@@ -319,8 +319,24 @@
   let pagesReadValue = '';
   let percentReadValue = '';
 
-  const today = new Date(); today.setHours(0,0,0,0);
-  deadlineInput.min = today.toISOString().split('T')[0];
+  // ppd:begin
+  // Calendar-date helpers: local YYYY-MM-DD, and whole days between local
+  // dates (UTC maths on both sides, so clock changes can't add or drop a day).
+  function ymdLocal(date){
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return date.getFullYear() + '-' + m + '-' + d;
+  }
+
+  function daysLeftUntil(now, deadlineYmd){
+    const [y, m, d] = deadlineYmd.split('-').map(Number);
+    const from = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const to = Date.UTC(y, m - 1, d);
+    return Math.round((to - from) / 86400000);
+  }
+  // ppd:end
+
+  deadlineInput.min = ymdLocal(new Date());
 
   // Restore saved book from localStorage
   try {
@@ -489,9 +505,7 @@
       return;
     }
 
-    const now = new Date(); now.setHours(0,0,0,0);
-    const end = new Date(deadlineInput.value+'T00:00:00');
-    const daysLeft = Math.ceil((end - now)/(1000*60*60*24));
+    const daysLeft = daysLeftUntil(new Date(), deadlineInput.value);
 
     if(daysLeft <= 0){
       resultSlot.innerHTML = '<div class="error-msg">That deadline has already passed.</div>';
