@@ -94,15 +94,12 @@ export default async function handler(req) {
     )
   } catch (error) {
     console.error("Error building trending deck:", error)
-    return new Response(
-      JSON.stringify({ message: error.message || "Internal server error" }),
-      {
-        status: 500,
-        headers: {
-          "Content-Type": "application/json",
-          "Cache-Control": "no-store",
-        },
+    return new Response(JSON.stringify({ message: "Internal server error" }), {
+      status: 500,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
       },
-    )
+    })
   }
 }
