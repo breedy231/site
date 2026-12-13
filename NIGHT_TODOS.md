@@ -2,3 +2,6 @@
 - netlify/functions/steam.js:48 — a 403/401 from GetPlayerAchievements is reported as "private profile", but Steam also answers 403 for a bad or revoked STEAM_API_KEY, which would be silently hidden as a warning. Pinned as-is in lib/steam.test.js.
 - netlify/functions/trakt-token.js:146 — the catch returns { error: error.message } on the OAuth exchange, same leak pattern as history.js (spec 06); check whether it is key-gated before deciding.
 - netlify/functions/trending.js:25 — a 200 answer with no `items` (e.g. an error payload) counts as a loaded empty day; consider treating a missing `items` as a failed day (spec 09 says "array, possibly empty").
+- netlify/functions/game-progress.js:114 — a PUT body of `null` or `[]` is saved as an empty state over the game's progress (should be 400); pinned as expected failure in lib/game-progress.test.js.
+- netlify/functions/game-progress.js:61 — `pin` keeps any string (70 chars, spaces) although it is an item id (ID_RE); pinned as expected failure in lib/game-progress.test.js.
+- netlify/functions/game-progress.js:42 — a `stats` value of `{}` or `null` is saved as "[object Object]" / "null" via String(v); pinned as expected failure in lib/game-progress.test.js.
