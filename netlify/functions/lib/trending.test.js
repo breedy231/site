@@ -341,4 +341,24 @@ describe("handler", () => {
     expect(res.status).toBe(500)
     expect(res.headers.get("Cache-Control")).toBe("no-store")
   })
+
+  it("answers a fixed 500 message and logs the real error", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      fetchMock.mockResolvedValue(ok([null]))
+      const res = await get()
+      const text = await res.text()
+      expect(res.status).toBe(500)
+      expect(JSON.parse(text)).toEqual({ message: "Internal server error" })
+      expect(text).not.toContain("null")
+      expect(text).not.toContain("Cannot read")
+      expect(text).not.toContain("Cannot destructure")
+      expect(errorSpy).toHaveBeenCalledWith(
+        "Error building trending deck:",
+        expect.any(TypeError),
+      )
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
 })
