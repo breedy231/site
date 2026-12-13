@@ -67,3 +67,46 @@ export const pickWaypoints = (
   }
   return out
 }
+
+export const PLAYING_WINDOW_DAYS = 30
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const CLOCK_SKEW_MS = 5 * 60 * 1000
+
+// "What I'm playing": the game whose progress changed most recently, if that
+// was within PLAYING_WINDOW_DAYS. `progressBySlug` maps slug -> record, where
+// a record may carry `updatedAt` (ISO string). `now` is a Date or ms number,
+// passed in so this stays pure. Steam is not consulted (achievements = null).
+export const pickPlayingGame = (games, progressBySlug, now) => {
+  const nowMs = now instanceof Date ? now.getTime() : Number(now)
+  if (Number.isNaN(nowMs)) return null
+  let best = null
+  let bestAt = -Infinity
+
+  for (const game of games) {
+    const record = progressBySlug?.[game.slug]
+    if (typeof record?.updatedAt !== "string") continue
+    const at = Date.parse(record.updatedAt)
+    if (Number.isNaN(at)) continue
+    if (at > nowMs + CLOCK_SKEW_MS) continue
+    if (at < nowMs - PLAYING_WINDOW_DAYS * DAY_MS) continue
+    // Strictly later wins, so a tie keeps the earlier game in the array.
+    if (at > bestAt) {
+      best = { game, record }
+      bestAt = at
+    }
+  }
+  if (!best) return null
+
+  const { game, record } = best
+  const items = flattenItems(game.regions ?? [], record.custom ?? {})
+  const nextUp = pickNextUp(items, record, null, game.route ?? [])
+  return {
+    slug: game.slug,
+    name: game.title,
+    nextUp,
+    done: countDone(items, record, null),
+    total: items.length,
+    complete: items.length > 0 && nextUp === null,
+  }
+}
