@@ -89,6 +89,9 @@
   Astro dev caches content: restart `astro dev` (or build) after YAML edits.
 - Progress (done, pin, stats, per-item notes) lives in the `game-tracker` blob.
   Read it with `GET /api/game-progress?game=<slug>` (public).
+  Every save stamps a server-side `updatedAt` on the blob; `/now` uses it
+  (`src/components/games/playing.js` + `pickPlayingGame`) for the "Playing" card: the game
+  changed most recently, if within 30 days. Steam is not consulted there.
 - "Next up" = pinned item, else the first undone `route` id, else the first
   undone item on the page.
 - **"I'm stuck, what next?" workflow:** GET the progress blob first. Then update

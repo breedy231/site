@@ -3,6 +3,7 @@ import PropTypes from "prop-types"
 import { BookDisplay, WatchDisplay, TrackDisplay } from "./mediaDisplay"
 import { readTrackerKey, saveTrackerKey } from "./trackerKey"
 import { beginLogin } from "./traktOAuth"
+import { loadPlayingGame } from "./games/playing"
 
 const getApiUrl = endpoint => {
   const isDevelopment = import.meta.env.DEV
@@ -103,7 +104,44 @@ MediaSection.propTypes = {
   onReauth: PropTypes.func,
 }
 
-const NowPage = () => {
+// "Playing": the game whose tracker progress changed most recently (last 30
+// days). Rendered by NowPage only when there is one.
+const PlayingCard = ({ playing }) => (
+  <div className="mb-6 rounded border border-gray-300 p-4 dark:border-gray-600">
+    <h2 className="mb-4 text-xl">Playing</h2>
+    <a
+      href={`/games/${playing.slug}`}
+      className="text-lg font-semibold text-blue-600 hover:underline focus-visible:underline dark:text-blue-400"
+    >
+      {playing.name}
+    </a>
+    <div className="mt-2 text-gray-500 dark:text-gray-300">
+      {playing.complete
+        ? "Complete"
+        : playing.nextUp
+          ? `Next: ${playing.nextUp.name}`
+          : null}
+    </div>
+    <div className="text-sm text-gray-500 dark:text-gray-300">
+      {playing.done} of {playing.total} done
+    </div>
+  </div>
+)
+
+PlayingCard.propTypes = {
+  playing: PropTypes.shape({
+    slug: PropTypes.string.isRequired,
+    name: PropTypes.string.isRequired,
+    nextUp: PropTypes.shape({ name: PropTypes.string.isRequired }),
+    done: PropTypes.number.isRequired,
+    total: PropTypes.number.isRequired,
+    complete: PropTypes.bool.isRequired,
+  }).isRequired,
+}
+
+const NowPage = ({ games = [] }) => {
+  const [playing, setPlaying] = useState(null)
+
   const [watchData, setWatchData] = useState(null)
   const [watchError, setWatchError] = useState(null)
   const [watchLoading, setWatchLoading] = useState(true)
@@ -175,9 +213,22 @@ const NowPage = () => {
       .finally(() => setMusicLoading(false))
   }, [])
 
+  useEffect(() => {
+    let active = true
+    loadPlayingGame(games, getApiUrl, new Date()).then(result => {
+      if (active) setPlaying(result)
+    })
+    return () => {
+      active = false
+    }
+    // Games come from the page at build time; look them up once per mount.
+  }, [])
+
   return (
     <div className="min-h-screen p-6 font-sans text-gray-900 dark:text-white">
       <h1 className="mb-6 text-4xl font-normal">{"What I'm Up To Now"}</h1>
+
+      {playing && <PlayingCard playing={playing} />}
 
       <div className="grid h-[calc(100vh-8rem)] grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
         <div className="rounded border border-gray-300 p-4 dark:border-gray-600">
@@ -263,6 +314,27 @@ const NowPage = () => {
       </div>
     </div>
   )
+}
+
+NowPage.propTypes = {
+  games: PropTypes.arrayOf(
+    PropTypes.shape({
+      slug: PropTypes.string.isRequired,
+      title: PropTypes.string.isRequired,
+      route: PropTypes.arrayOf(PropTypes.string),
+      regions: PropTypes.arrayOf(
+        PropTypes.shape({
+          id: PropTypes.string.isRequired,
+          items: PropTypes.arrayOf(
+            PropTypes.shape({
+              id: PropTypes.string.isRequired,
+              name: PropTypes.string.isRequired,
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
 }
 
 export default NowPage

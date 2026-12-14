@@ -1,8 +1,20 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro"
 import NowPage from "../components/NowPage"
+import { getCollection } from "astro:content"
+
+// Only what the "Playing" card needs; no notes, links, hints or Steam data.
+const games = (await getCollection("games")).map(({ data }) => ({
+  slug: data.slug,
+  title: data.title,
+  route: data.route,
+  regions: data.regions.map(region => ({
+    id: region.id,
+    items: region.items.map(item => ({ id: item.id, name: item.name })),
+  })),
+}))
 ---
 
 <BaseLayout title="Now - Brendan Reed">
-  <NowPage client:load />
+  <NowPage client:load games={games} />
 </BaseLayout>
