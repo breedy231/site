@@ -7,6 +7,10 @@
 //   GET  /api/game-progress?game=<slug>              -> stored JSON, or {}
 //   PUT  /api/game-progress?game=<slug>  { ... }      -> 204
 //   POST /api/game-progress?game=<slug>  { ... }      -> 204 (same as PUT)
+//
+// Every accepted write stamps `updatedAt` (server clock, ISO string) on the
+// stored record; a client-sent `updatedAt` is ignored. The /now "Playing"
+// card uses it to find the game changed most recently.
 
 import { getStore } from "@netlify/blobs"
 import { isAuthedForWrite } from "./lib/tracker-key.js"
@@ -111,7 +115,10 @@ async function handleWrite(req, game) {
   }
 
   const store = getStore({ name: STORE_NAME, consistency: "strong" })
-  await store.setJSON(game, sanitize(body))
+  await store.setJSON(game, {
+    ...sanitize(body),
+    updatedAt: new Date().toISOString(),
+  })
   return new Response(null, { status: 204 })
 }
 

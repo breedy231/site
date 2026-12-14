@@ -220,7 +220,7 @@ describe("sanitising", () => {
       extra: "nope",
     })
     expect(Object.keys(out).sort()).toEqual(
-      ["closed", "custom", "done", "notes", "pin", "stats"].sort(),
+      ["closed", "custom", "done", "notes", "pin", "stats", "updatedAt"].sort(),
     )
     expect(out).toEqual({
       stats: {},
@@ -229,6 +229,7 @@ describe("sanitising", () => {
       pin: null,
       custom: {},
       closed: {},
+      updatedAt: expect.any(String),
     })
   })
 
@@ -240,6 +241,7 @@ describe("sanitising", () => {
       pin: null,
       custom: {},
       closed: {},
+      updatedAt: expect.any(String),
     })
   })
 
@@ -332,6 +334,96 @@ describe("sanitising", () => {
       closed: { a: 1, b: false, c: "yes", "bad id": true },
     })
     expect(out.closed).toEqual({ a: true, c: true })
+  })
+})
+
+describe("updatedAt stamp", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-12-13T10:20:30.456Z"))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("stamps the server time as an ISO string on PUT", async () => {
+    const out = await saved({ done: { a: true } })
+    expect(out.updatedAt).toBe("2026-12-13T10:20:30.456Z")
+    expect(new Date(out.updatedAt).toISOString()).toBe(out.updatedAt)
+  })
+
+  it("stamps on POST too, and on an empty body object", async () => {
+    const res = await handler(request("POST", { key: KEY, body: "{}" }))
+    expect(res.status).toBe(204)
+    expect(store.setJSON.mock.calls[0][1].updatedAt).toBe(
+      "2026-12-13T10:20:30.456Z",
+    )
+  })
+
+  it("moves the stamp forward on each save", async () => {
+    await put({})
+    vi.setSystemTime(new Date("2026-12-14T00:00:00.000Z"))
+    await put({})
+    expect(store.setJSON.mock.calls[0][1].updatedAt).toBe(
+      "2026-12-13T10:20:30.456Z",
+    )
+    expect(store.setJSON.mock.calls[1][1].updatedAt).toBe(
+      "2026-12-14T00:00:00.000Z",
+    )
+  })
+
+  it.each([
+    ["a past time", "2001-01-01T00:00:00.000Z"],
+    ["a future time", "2099-01-01T00:00:00.000Z"],
+    ["garbage", "not a date"],
+    ["a number", 12345],
+  ])("ignores a client-sent updatedAt that is %s", async (_label, sent) => {
+    const out = await saved({ done: { a: true }, updatedAt: sent })
+    expect(out.updatedAt).toBe("2026-12-13T10:20:30.456Z")
+  })
+
+  it.each([
+    ["no key", { key: undefined }, 401],
+    ["a wrong key", { key: "nope" }, 401],
+    ["an oversized body", { body: " ".repeat(64 * 1024 + 1) }, 413],
+    ["a body that is not JSON", { body: "{oops" }, 400],
+  ])(
+    "stores nothing when the write is refused: %s",
+    async (_l, opts, status) => {
+      const res = await handler(
+        request("PUT", { key: KEY, body: "{}", ...opts }),
+      )
+      expect(res.status).toBe(status)
+      expect(store.setJSON).not.toHaveBeenCalled()
+    },
+  )
+
+  it("stores nothing with 503 when no key is configured", async () => {
+    setKeys({})
+    const res = await put({})
+    expect(res.status).toBe(503)
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("returns a stored updatedAt unchanged on GET", async () => {
+    const record = {
+      stats: {},
+      done: { a: true },
+      notes: {},
+      pin: null,
+      custom: {},
+      closed: {},
+      updatedAt: "2026-12-01T08:00:00.000Z",
+    }
+    store.get.mockResolvedValue(record)
+    const res = await handler(request("GET"))
+    expect(await res.json()).toEqual(record)
+  })
+
+  it("returns an old record without updatedAt as stored", async () => {
+    store.get.mockResolvedValue({ done: { a: true } })
+    const res = await handler(request("GET"))
+    expect(await res.json()).toEqual({ done: { a: true } })
   })
 })
 
