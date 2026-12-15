@@ -50,6 +50,12 @@ const cleanLink = value => {
   if (!link) return null
   try {
     const url = new URL(link)
+    // Only ever hand the page a link to Goodreads itself.
+    if (
+      url.protocol !== "https:" ||
+      !/(^|\.)goodreads\.com$/.test(url.hostname)
+    )
+      return null
     for (const key of [...url.searchParams.keys()]) {
       if (key.startsWith("utm_")) url.searchParams.delete(key)
     }
@@ -63,13 +69,26 @@ const cleanLink = value => {
 // size the page shows it.
 const biggerCover = value => {
   const src = text(value)
-  return src ? src.replace(/\._S[XY]\d+_\./, "._SY160_.") : null
+  if (!src) return null
+  try {
+    if (new URL(src).protocol !== "https:") return null
+  } catch {
+    return null
+  }
+  return src.replace(/\._S[XY]\d+_\./, "._SY160_.")
 }
+
+// A real widget for five books is a few KB. Refuse anything huge before any
+// pattern matching runs on it.
+const MAX_WIDGET_BYTES = 200_000
 
 // Returns { shelf, books }. `shelf` is the shelf the widget says it shows
 // (null if it does not say), so the caller can check it got the one it asked
 // for.
 export function parseWidget(script) {
+  if (typeof script === "string" && script.length > MAX_WIDGET_BYTES) {
+    throw new UpstreamError("Goodreads response is too large to be a widget")
+  }
   const match =
     typeof script === "string" &&
     script.match(/var\s+widget_code\s*=\s*'((?:[^'\\]|\\[\s\S])*)'/)
@@ -82,7 +101,9 @@ export function parseWidget(script) {
   // One block per book: custom_widget wraps each in gr_custom_each_container_,
   // grid_widget in gr_grid_book_container.
   const blocks = html
-    .split(/<div class="(?:gr_custom_each_container_|gr_grid_book_container)">/)
+    .split(
+      /<div\b[^>]*\bclass="[^"]*\b(?:gr_custom_each_container_|gr_grid_book_container)\b[^"]*"[^>]*>/,
+    )
     .slice(1)
   const books = []
   for (const block of blocks) {
@@ -103,6 +124,14 @@ export function parseWidget(script) {
       publishedYear: null,
       dateRead: null,
     })
+  }
+  // Book markup is there but none of it could be read: Goodreads changed the
+  // widget. Say so, instead of showing an empty shelf.
+  if (
+    books.length === 0 &&
+    /gr_custom_each_container_|gr_grid_book_container/.test(html)
+  ) {
+    throw new UpstreamError("Goodreads widget markup was not recognised")
   }
   return { shelf: shelf ? shelf[1] : null, books }
 }

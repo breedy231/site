@@ -15,6 +15,7 @@ const jsonResponse = (body, status) =>
 async function fetchShelf(shelf, widget, query) {
   const res = await fetch(
     `https://www.goodreads.com/review/${widget}/${GOODREADS_USER_ID}?shelf=${shelf}${query}`,
+    { signal: AbortSignal.timeout(8000) },
   )
   if (!res.ok) {
     throw new UpstreamError(

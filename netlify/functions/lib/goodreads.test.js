@@ -149,6 +149,49 @@ describe("parseWidget", () => {
     expect(books[0].imageUrl).toBe("https://img.example/cover.jpg")
   })
 
+  it("only passes on https links to Goodreads and https covers", () => {
+    const { books } = parseWidget(
+      gridWidget(
+        "read",
+        gridBook({ title: "Script", link: "javascript:alert(1)" }),
+        gridBook({ title: "Elsewhere", link: "https://evil.example/x" }),
+        gridBook({
+          title: "Lookalike",
+          link: "https://notgoodreads.com/review/show/2",
+        }),
+        gridBook({
+          title: "Plain http cover",
+          image: "http://x.example/a.jpg",
+        }),
+        gridBook({ title: "Data cover", image: "data:image/gif;base64,AAAA" }),
+      ),
+    )
+    expect(books.slice(0, 3).map(b => b.link)).toEqual([null, null, null])
+    expect(books.slice(3).map(b => b.imageUrl)).toEqual([null, null])
+    expect(books[3].link).toBe("https://www.goodreads.com/review/show/2")
+  })
+
+  it("still finds the books when the wrapper gains attributes or classes", () => {
+    const script = gridWidget("read", gridBook({ title: "Kept" })).replace(
+      'class=\\"gr_grid_book_container\\"',
+      'data-x=\\"1\\" class=\\"gr_grid_book_container wide\\"',
+    )
+    expect(script).toContain("wide")
+    expect(parseWidget(script).books.map(b => b.title)).toEqual(["Kept"])
+  })
+
+  it("throws when book markup is there but none of it can be read", () => {
+    const script = gridWidget("read", gridBook()).replace(/title=/g, "data-t=")
+    expect(() => parseWidget(script)).toThrow(/markup was not recognised/)
+  })
+
+  it("refuses a huge body before parsing it", () => {
+    const huge = asScript('<a title="" href="" '.repeat(20_000))
+    const started = Date.now()
+    expect(() => parseWidget(huge)).toThrow(/too large/)
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
   it("reports a null shelf when the widget does not name one", () => {
     expect(parseWidget(asScript(gridBook())).shelf).toBeNull()
   })
