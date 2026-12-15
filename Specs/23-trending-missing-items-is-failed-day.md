@@ -27,8 +27,8 @@ In:
   - 12 good + 2 answering `{}` -> 200 (still enough).
   - a day with `articles: []` counts as loaded (12 good-or-empty days -> 200
     when enough words).
-  Adjust any existing test that relied on the old fallback and say so in the
-  commit message. Function tests stay in `netlify/functions/lib/`.
+    Adjust any existing test that relied on the old fallback and say so in the
+    commit message. Function tests stay in `netlify/functions/lib/`.
 - Delete the `NIGHT_TODOS.md` line starting
   `- netlify/functions/trending.js:25`.
 

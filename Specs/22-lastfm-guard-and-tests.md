@@ -45,17 +45,17 @@ Out:
 
 ## Tests
 
-| case                                                      | wanted                                                      |
-| --------------------------------------------------------- | ----------------------------------------------------------- |
-| POST                                                      | 405                                                         |
-| no API key                                                | 503, `fetch` not called                                     |
-| normal payloads (2 recent incl. one now-playing, 3 top)   | 200, exact mapped shape, `timestamp` ms, `playcount` number |
-| now-playing track has no `date`                           | `timestamp: null`, `isNowPlaying: true`                     |
-| `image` missing or too short                              | `image: null`                                               |
-| `recenttracks.track` is one object                        | one-item list                                               |
-| 200 with `{ error: 10, message: "Invalid API key" }`      | 502; `console.error` gets the upstream message; body does not contain "Invalid API key" |
-| either request answers non-OK                             | 500 as today                                                |
-| fetch rejects                                             | 500                                                         |
+| case                                                    | wanted                                                                                  |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| POST                                                    | 405                                                                                     |
+| no API key                                              | 503, `fetch` not called                                                                 |
+| normal payloads (2 recent incl. one now-playing, 3 top) | 200, exact mapped shape, `timestamp` ms, `playcount` number                             |
+| now-playing track has no `date`                         | `timestamp: null`, `isNowPlaying: true`                                                 |
+| `image` missing or too short                            | `image: null`                                                                           |
+| `recenttracks.track` is one object                      | one-item list                                                                           |
+| 200 with `{ error: 10, message: "Invalid API key" }`    | 502; `console.error` gets the upstream message; body does not contain "Invalid API key" |
+| either request answers non-OK                           | 500 as today                                                                            |
+| fetch rejects                                           | 500                                                                                     |
 
 ## Done when
 

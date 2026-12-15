@@ -48,20 +48,21 @@ Out:
   retries or timeouts, `lastfm.js` / `history.js`.
 
 ## Tests (add to `netlify/functions/lib/goodreads.test.js`; function tests
+
 must live in `netlify/functions/lib/`, a `*.test.js` at the top level of
 `netlify/functions` would be bundled as a function and break the build)
 
-| situation                                                  | wanted                                                          |
-| ---------------------------------------------------------- | --------------------------------------------------------------- |
-| both shelves OK                                            | 200 as today; `setJSON` called once with key `goodreads`        |
-| both OK but `setJSON` rejects                              | still 200 same body                                             |
-| shelf answers 500, saved value 2 days old                  | 200, saved body, `stale: true`, `no-store`; error logged        |
-| shelf answers 500, no saved value                          | 502 as today                                                    |
-| shelf answers 500, `get` rejects                           | 502 as today                                                    |
-| fetch rejects, saved value present                         | 200 stale                                                       |
-| saved value 31 days old                                    | treated as none                                                 |
-| saved value malformed (`null`, `{}`, missing `recentlyRead`) | treated as none (`usableCache` returns null)                  |
-| POST                                                       | 405, store untouched                                            |
+| situation                                                    | wanted                                                   |
+| ------------------------------------------------------------ | -------------------------------------------------------- |
+| both shelves OK                                              | 200 as today; `setJSON` called once with key `goodreads` |
+| both OK but `setJSON` rejects                                | still 200 same body                                      |
+| shelf answers 500, saved value 2 days old                    | 200, saved body, `stale: true`, `no-store`; error logged |
+| shelf answers 500, no saved value                            | 502 as today                                             |
+| shelf answers 500, `get` rejects                             | 502 as today                                             |
+| fetch rejects, saved value present                           | 200 stale                                                |
+| saved value 31 days old                                      | treated as none                                          |
+| saved value malformed (`null`, `{}`, missing `recentlyRead`) | treated as none (`usableCache` returns null)             |
+| POST                                                         | 405, store untouched                                     |
 
 The existing handler tests in that file call the handler without mocking
 Blobs: add the `vi.mock` at the top and make the default `get` resolve `null`
