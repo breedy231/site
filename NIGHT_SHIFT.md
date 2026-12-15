@@ -10,7 +10,7 @@ Brendan's personal site, brendantreed.com. Astro 7 with React islands,
 Tailwind v4, deployed on Netlify. Pieces:
 
 - Static pages and a blog (`blog/*.mdx`, content collection).
-- React islands: `/now` (Trakt, Goodreads, Last.fm), `/headsup` (a phone
+- React islands: `/now` (Trakt, Goodreads, Plex listening), `/headsup` (a phone
   party game using tilt sensors and WebAudio), the game tracker (YAML
   definitions in `src/content/games`, progress in Netlify Blobs, Steam sync).
 - Static mini-apps in `public/` (`pages-per-day`, `lang`, `headsup` assets).

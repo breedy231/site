@@ -14,8 +14,8 @@
   status = 200
 
 [[redirects]]
-  from = "/api/lastfm"
-  to = "/.netlify/functions/lastfm"
+  from = "/api/listening"
+  to = "/.netlify/functions/listening"
   status = 200
 
 [[redirects]]

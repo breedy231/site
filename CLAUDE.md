@@ -105,7 +105,7 @@ All functions in `netlify/functions/` use modern Netlify Functions V2 format:
 
 1. **history.js** - Trakt watch history with automatic token refresh via Netlify Blobs
 2. **goodreads.js** - Goodreads API integration
-3. **lastfm.js** - Last.fm API integration
+3. **listening.js** - listening summary pushed from the home Plex server (Blobs; see the file header)
 4. **trakt-token.js** - OAuth token exchange (persists tokens to Blobs)
 5. **lib/trakt-tokens.js** - Shared module for token storage, retrieval, and refresh
 6. **game-progress.js** - Per-game checklist progress store (Netlify Blobs), public reads, key-gated writes
