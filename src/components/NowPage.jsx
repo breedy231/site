@@ -201,7 +201,7 @@ const NowPage = ({ games = [] }) => {
       .catch(err => setBookError(err.message))
       .finally(() => setBookLoading(false))
 
-    fetch(getApiUrl("lastfm"))
+    fetch(getApiUrl("listening"))
       .then(res => {
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`)
