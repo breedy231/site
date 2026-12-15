@@ -52,22 +52,38 @@ async function handleWrite(req) {
   }
 
   const { summary, covers } = sanitizeListening(body)
+  // A push with no usable recent track is a mistake at the sender (Plex down, a
+  // wrong shape): keep what is stored rather than blanking the card.
+  if (summary.recentTracks.length === 0) {
+    return json({ error: "No recent tracks in the push" }, 422)
+  }
   const blobs = store()
   // Covers first, so the summary never points at one that is not stored yet.
-  for (const [id, bytes] of covers) {
-    await blobs.set(`${COVER_PREFIX}${id}`, new Blob([bytes]))
-  }
+  await Promise.all(
+    [...covers].map(([id, bytes]) =>
+      blobs.set(`${COVER_PREFIX}${id}`, new Blob([bytes])),
+    ),
+  )
   await blobs.setJSON(SUMMARY_KEY, {
     ...summary,
     updatedAt: new Date().toISOString(),
   })
-  // Drop covers the new summary no longer uses. A failure here only leaves a
-  // few small files behind.
+  // Drop covers nothing uses any more. Decide from what is stored NOW, not
+  // from this request, so two pushes that overlap cannot delete each other's
+  // covers. A failure here only leaves a few small files behind.
   try {
+    const current = await blobs.get(SUMMARY_KEY, { type: "json" })
+    const inUse = new Set(
+      [...(current?.recentTracks ?? []), ...(current?.topTracks ?? [])]
+        .map(t => t.cover)
+        .filter(Boolean),
+    )
     const { blobs: stored } = await blobs.list({ prefix: COVER_PREFIX })
-    for (const { key } of stored) {
-      if (!covers.has(key.slice(COVER_PREFIX.length))) await blobs.delete(key)
-    }
+    await Promise.all(
+      stored
+        .filter(({ key }) => !inUse.has(key.slice(COVER_PREFIX.length)))
+        .map(({ key }) => blobs.delete(key)),
+    )
   } catch (error) {
     console.error("Listening: could not remove old covers:", error)
   }

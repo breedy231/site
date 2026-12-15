@@ -287,6 +287,37 @@ describe("handler", () => {
     expect((await get(`?cover=${ID_B}`)).status).toBe(200)
   })
 
+  it.each([
+    ["an empty object", {}],
+    ["empty lists", { recentTracks: [], topTracks: [] }],
+    ["an error object", { error: "plex down" }],
+    ["null", null],
+  ])("refuses %s with 422 and keeps what is stored", async (_name, payload) => {
+    await post(body())
+    expect((await post(payload)).status).toBe(422)
+    const out = await (await get()).json()
+    expect(out.recentTracks).toHaveLength(2)
+    expect((await get(`?cover=${ID_A}`)).status).toBe(200)
+  })
+
+  it("keeps a cover the stored summary uses even if this push did not send it", async () => {
+    // Two pushes overlap: the other one's summary and cover are already stored
+    // when this one gets to its clean-up.
+    data.set(`listening-cover:${ID_B}`, jpeg(32, 2).buffer)
+    store.setJSON.mockImplementationOnce(async key => {
+      data.set(
+        key,
+        JSON.stringify({
+          recentTracks: [{ name: "Other", artist: "B", cover: ID_B }],
+          topTracks: [],
+        }),
+      )
+    })
+    expect((await post(body())).status).toBe(204)
+    expect((await get(`?cover=${ID_B}`)).status).toBe(200)
+    expect((await get(`?cover=${ID_A}`)).status).toBe(404)
+  })
+
   it("still accepts the push when removing old covers fails", async () => {
     store.list.mockRejectedValueOnce(new Error("blobs down"))
     expect((await post(body())).status).toBe(204)

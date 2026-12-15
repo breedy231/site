@@ -295,18 +295,22 @@ const NowPage = ({ games = [] }) => {
           >
             {musicData && musicData.recentTracks && musicData.topTracks && (
               <>
-                <div className="mb-4">
-                  <h3 className="mb-2 text-lg">Recent Tracks</h3>
-                  {musicData.recentTracks.map((track, index) => (
-                    <TrackDisplay key={index} track={track} type="recent" />
-                  ))}
-                </div>
-                <div>
-                  <h3 className="mb-2 text-lg">Top Tracks This Week</h3>
-                  {musicData.topTracks.map((track, index) => (
-                    <TrackDisplay key={index} track={track} type="top" />
-                  ))}
-                </div>
+                {musicData.recentTracks.length > 0 && (
+                  <div className="mb-4">
+                    <h3 className="mb-2 text-lg">Recent Tracks</h3>
+                    {musicData.recentTracks.map((track, index) => (
+                      <TrackDisplay key={index} track={track} type="recent" />
+                    ))}
+                  </div>
+                )}
+                {musicData.topTracks.length > 0 && (
+                  <div>
+                    <h3 className="mb-2 text-lg">Top Tracks This Week</h3>
+                    {musicData.topTracks.map((track, index) => (
+                      <TrackDisplay key={index} track={track} type="top" />
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </MediaSection>
