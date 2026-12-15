@@ -37,9 +37,11 @@ const BookDisplay = ({ book, type }) => (
         <div className="font-medium text-gray-700 dark:text-gray-300">
           {book.title}
         </div>
-        <div className="text-sm text-gray-600 dark:text-gray-400">
-          by {book.author}
-        </div>
+        {book.author && (
+          <div className="text-sm text-gray-600 dark:text-gray-400">
+            by {book.author}
+          </div>
+        )}
         {type === "read" && book.dateRead && (
           <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             Finished: {new Date(book.dateRead).toLocaleDateString()}
@@ -53,7 +55,7 @@ const BookDisplay = ({ book, type }) => (
 BookDisplay.propTypes = {
   book: PropTypes.shape({
     title: PropTypes.string.isRequired,
-    author: PropTypes.string.isRequired,
+    author: PropTypes.string,
     dateRead: PropTypes.string,
     imageUrl: PropTypes.string,
     link: PropTypes.string,
