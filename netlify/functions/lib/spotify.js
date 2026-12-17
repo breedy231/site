@@ -74,6 +74,11 @@ export async function exchangeCode(req, code) {
     code,
     redirect_uri: redirectUri(req),
   })
+  // Without a refresh token accessToken() would read the saved tokens as
+  // "never connected", so fail and leave any existing tokens alone.
+  if (!data?.refresh_token) {
+    throw new Error("Spotify did not return a refresh token")
+  }
   return saveTokens(data)
 }
 

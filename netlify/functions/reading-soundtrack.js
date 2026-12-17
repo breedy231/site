@@ -43,7 +43,11 @@ async function readBody(req) {
   const raw = await req.text()
   if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES)
     throw new Error("too large")
-  return JSON.parse(raw)
+  const body = JSON.parse(raw)
+  // `null`, arrays, strings and numbers are valid JSON but not a book.
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    throw new Error("not an object")
+  return body
 }
 
 async function handlePicks(book) {

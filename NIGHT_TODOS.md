@@ -2,6 +2,4 @@
 - netlify/functions/steam.js:48 — a 403/401 from GetPlayerAchievements is reported as "private profile", but Steam also answers 403 for a bad or revoked STEAM_API_KEY, which would be silently hidden as a warning. Pinned as-is in lib/steam.test.js.
 - netlify/functions/trakt-token.js:146 — the catch returns { error: error.message } on the OAuth exchange, same leak pattern as history.js (spec 06); check whether it is key-gated before deciding.
 - netlify/functions/trending.js:25 — a 200 answer with no `items` (e.g. an error payload) counts as a loaded empty day; consider treating a missing `items` as a failed day (spec 09 says "array, possibly empty").
-- netlify/functions/lib/spotify.js:77 — exchangeCode saves `refresh_token: undefined` when Spotify answers without one (saveTokens has no previous token to fall back on), which accessToken() reads as "never connected"; should reject. Pinned as expected failure in lib/spotify.test.js.
-- netlify/functions/reading-soundtrack.js:142 — a POST body of JSON `null` makes `body.title` throw a TypeError outside the try, so the handler rejects instead of answering 400 `title required`; pinned as expected failure in lib/reading-soundtrack.test.js.
 - src/layouts/BaseLayout.astro nav: check at 390px and 320px, light and dark, in the morning (night agent could not look).
