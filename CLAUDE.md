@@ -104,7 +104,7 @@
 All functions in `netlify/functions/` use modern Netlify Functions V2 format:
 
 1. **history.js** - Trakt watch history with automatic token refresh via Netlify Blobs
-2. **goodreads.js** - Goodreads API integration
+2. **goodreads.js** - Goodreads shelf widgets for `/now`. Saves the last good answer in Blobs (store `now-cache`, key `goodreads`); if Goodreads fails it serves that with `stale: true` (up to 30 days old), else 502/500
 3. **listening.js** - listening summary pushed from the home Plex server (Blobs; see the file header)
 4. **trakt-token.js** - OAuth token exchange (persists tokens to Blobs)
 5. **lib/trakt-tokens.js** - Shared module for token storage, retrieval, and refresh

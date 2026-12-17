@@ -1,7 +1,17 @@
 import { readFileSync } from "node:fs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { parseWidget } from "./goodreads.js"
+import { parseWidget, usableCache } from "./goodreads.js"
 
+const store = {
+  get: vi.fn(),
+  setJSON: vi.fn(),
+}
+
+vi.mock("@netlify/blobs", () => ({
+  getStore: vi.fn(() => store),
+}))
+
+const { getStore } = await import("@netlify/blobs")
 const handler = (await import("../goodreads.js")).default
 
 // Real answers from Goodreads, saved 2026-12-15.
@@ -207,6 +217,58 @@ describe("parseWidget", () => {
   })
 })
 
+const DAY = 24 * 60 * 60 * 1000
+
+describe("usableCache", () => {
+  const NOW = Date.parse("2026-12-17T12:00:00Z")
+  const saved = (extra = {}) => ({
+    currentlyReading: { title: "Saved" },
+    recentlyRead: [{ title: "Old" }],
+    fetchedAt: NOW - 2 * DAY,
+    ...extra,
+  })
+
+  it("returns the body without fetchedAt", () => {
+    expect(usableCache(saved(), NOW)).toEqual({
+      currentlyReading: { title: "Saved" },
+      recentlyRead: [{ title: "Old" }],
+    })
+  })
+
+  it("accepts a null currentlyReading and an empty recentlyRead", () => {
+    expect(
+      usableCache(saved({ currentlyReading: null, recentlyRead: [] }), NOW),
+    ).toEqual({ currentlyReading: null, recentlyRead: [] })
+  })
+
+  it("accepts a value just under 30 days old, refuses one over", () => {
+    expect(
+      usableCache(saved({ fetchedAt: NOW - 30 * DAY }), NOW),
+    ).not.toBeNull()
+    expect(
+      usableCache(saved({ fetchedAt: NOW - 30 * DAY - 1 }), NOW),
+    ).toBeNull()
+    expect(usableCache(saved({ fetchedAt: NOW - 31 * DAY }), NOW)).toBeNull()
+  })
+
+  it.each([
+    ["null", null],
+    ["undefined", undefined],
+    ["a string", "x"],
+    ["an array", []],
+    ["{}", {}],
+    ["missing recentlyRead", { currentlyReading: null, fetchedAt: NOW }],
+    ["recentlyRead not an array", saved({ recentlyRead: "no" })],
+    ["currentlyReading missing", saved({ currentlyReading: undefined })],
+    ["currentlyReading a string", saved({ currentlyReading: "no" })],
+    ["missing fetchedAt", saved({ fetchedAt: undefined })],
+    ["fetchedAt a string", saved({ fetchedAt: "2026-12-16" })],
+    ["fetchedAt NaN", saved({ fetchedAt: NaN })],
+  ])("returns null for %s", (_name, value) => {
+    expect(usableCache(value, NOW)).toBeNull()
+  })
+})
+
 describe("handler", () => {
   let fetchMock
   let current
@@ -222,6 +284,9 @@ describe("handler", () => {
     )
     vi.stubGlobal("fetch", fetchMock)
     vi.spyOn(console, "error").mockImplementation(() => {})
+    store.get.mockReset().mockResolvedValue(null)
+    store.setJSON.mockReset().mockResolvedValue(undefined)
+    getStore.mockClear()
   })
   afterEach(() => {
     vi.unstubAllGlobals()
@@ -355,5 +420,150 @@ describe("handler", () => {
     )
     expect(res.status).toBe(405)
     expect(fetchMock).not.toHaveBeenCalled()
+    expect(getStore).not.toHaveBeenCalled()
+    expect(store.get).not.toHaveBeenCalled()
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  describe("last good answer", () => {
+    const savedValue = (ageMs = 2 * DAY) => ({
+      currentlyReading: { title: "Saved Book", author: "Someone" },
+      recentlyRead: [{ title: "Saved Read" }],
+      fetchedAt: Date.now() - ageMs,
+    })
+    const expectStale = async res => {
+      expect(res.status).toBe(200)
+      expect(res.headers.get("Cache-Control")).toBe("no-store")
+      expect(await res.json()).toEqual({
+        currentlyReading: { title: "Saved Book", author: "Someone" },
+        recentlyRead: [{ title: "Saved Read" }],
+        stale: true,
+      })
+    }
+
+    it("saves a good answer once, under the goodreads key in now-cache", async () => {
+      read = respond(gridWidget("read", gridBook({ title: "R" })))
+      const res = await get()
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body).not.toHaveProperty("stale")
+      expect(body).not.toHaveProperty("fetchedAt")
+      expect(getStore).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "now-cache" }),
+      )
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+      const [key, value] = store.setJSON.mock.calls[0]
+      expect(key).toBe("goodreads")
+      expect(value).toMatchObject(body)
+      expect(Number.isFinite(value.fetchedAt)).toBe(true)
+      expect(Math.abs(value.fetchedAt - Date.now())).toBeLessThan(5000)
+    })
+
+    it("still answers the same 200 when saving fails", async () => {
+      read = respond(gridWidget("read", gridBook({ title: "R" })))
+      store.setJSON.mockRejectedValue(new Error("blobs down"))
+      const res = await get()
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body.recentlyRead.map(b => b.title)).toEqual(["R"])
+      expect(body).not.toHaveProperty("stale")
+      expect(console.error).toHaveBeenCalled()
+    })
+
+    it("still answers 200 when there is no Blobs context at all", async () => {
+      getStore.mockImplementationOnce(() => {
+        throw new Error("no Blobs environment")
+      })
+      const res = await get()
+      expect(res.status).toBe(200)
+      expect((await res.json()).recentlyRead).toEqual([])
+    })
+
+    it("serves the saved answer, stale, when a shelf answers 500", async () => {
+      store.get.mockResolvedValue(savedValue())
+      read = respond("boom", 500)
+      const res = await get()
+      await expectStale(res)
+      expect(store.get).toHaveBeenCalledWith("goodreads", { type: "json" })
+      expect(store.setJSON).not.toHaveBeenCalled()
+      const logged = console.error.mock.calls.flat().join(" ")
+      expect(logged).toContain("500")
+    })
+
+    it("serves the saved answer when fetch rejects", async () => {
+      store.get.mockResolvedValue(savedValue())
+      fetchMock.mockRejectedValue(new Error("network down"))
+      await expectStale(await get())
+      expect(console.error).toHaveBeenCalled()
+    })
+
+    it("serves the saved answer when a widget is not parseable", async () => {
+      store.get.mockResolvedValue(savedValue())
+      current = respond("<html>Sign in</html>", 200)
+      await expectStale(await get())
+    })
+
+    it("answers 502 as before when a shelf fails and nothing is saved", async () => {
+      read = respond("boom", 500)
+      const res = await get()
+      expect(res.status).toBe(502)
+      expect(res.headers.get("Cache-Control")).not.toBe("no-store")
+      expect(await res.json()).toEqual({
+        message: "Failed to fetch Goodreads data",
+      })
+    })
+
+    it("answers 500 as before when fetch rejects and nothing is saved", async () => {
+      fetchMock.mockRejectedValue(new Error("network down"))
+      expect((await get()).status).toBe(500)
+    })
+
+    it("answers 502 as before when reading the saved value rejects", async () => {
+      store.get.mockRejectedValue(new Error("blobs down"))
+      read = respond("boom", 500)
+      const res = await get()
+      expect(res.status).toBe(502)
+      expect(await res.json()).toEqual({
+        message: "Failed to fetch Goodreads data",
+      })
+    })
+
+    it("answers as before when there is no Blobs context on failure", async () => {
+      getStore.mockImplementationOnce(() => {
+        throw new Error("no Blobs environment")
+      })
+      read = respond("boom", 500)
+      expect((await get()).status).toBe(502)
+    })
+
+    it("ignores a saved value 31 days old", async () => {
+      store.get.mockResolvedValue(savedValue(31 * DAY))
+      read = respond("boom", 500)
+      expect((await get()).status).toBe(502)
+    })
+
+    it.each([
+      ["null", null],
+      ["{}", {}],
+      [
+        "missing recentlyRead",
+        { currentlyReading: null, fetchedAt: Date.now() },
+      ],
+    ])("ignores a malformed saved value (%s)", async (_name, value) => {
+      store.get.mockResolvedValue(value)
+      read = respond("boom", 500)
+      expect((await get()).status).toBe(502)
+    })
+
+    it("does not touch the store for POST", async () => {
+      const res = await handler(
+        new Request("https://x.test/.netlify/functions/goodreads", {
+          method: "POST",
+        }),
+      )
+      expect(res.status).toBe(405)
+      expect(store.get).not.toHaveBeenCalled()
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
   })
 })
