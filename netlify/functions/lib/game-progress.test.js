@@ -427,26 +427,29 @@ describe("updatedAt stamp", () => {
   })
 })
 
-// Known bugs: written as the behaviour we want. it.fails keeps the suite green
-// today and turns red once the function is fixed (then drop the it.fails).
-describe("known bugs (expected failures)", () => {
-  it.fails.each([
+describe("rejects bad shapes", () => {
+  it.each([
     ["null", "null"],
     ["an array", "[]"],
+    ["a string", '"x"'],
+    ["a number", "5"],
+    ["a boolean", "true"],
   ])("answers 400 when the body is %s", async (_label, raw) => {
     const res = await put(raw)
     expect(res.status).toBe(400)
     expect(store.setJSON).not.toHaveBeenCalled()
   })
 
-  it.fails("saves a null pin when the pin is not an item id", async () => {
+  it("drops a pin that is not an item id", async () => {
     const out = await saved({ pin: "has spaces and ".padEnd(70, "x") })
     expect(out.pin).toBe(null)
   })
 
-  it.fails.each([
+  it.each([
     ["an object", {}],
     ["null", null],
+    ["an array", []],
+    ["a boolean", true],
   ])("drops a stats value that is %s", async (_label, value) => {
     const out = await saved({ stats: { hp: value, ok: "5" } })
     expect(out.stats).toEqual({ ok: "5" })
