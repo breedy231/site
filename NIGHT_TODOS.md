@@ -7,3 +7,4 @@
 - netlify/functions/game-progress.js:42 — a `stats` value of `{}` or `null` is saved as "[object Object]" / "null" via String(v); pinned as expected failure in lib/game-progress.test.js.
 - netlify/functions/lib/spotify.js:77 — exchangeCode saves `refresh_token: undefined` when Spotify answers without one (saveTokens has no previous token to fall back on), which accessToken() reads as "never connected"; should reject. Pinned as expected failure in lib/spotify.test.js.
 - netlify/functions/reading-soundtrack.js:142 — a POST body of JSON `null` makes `body.title` throw a TypeError outside the try, so the handler rejects instead of answering 400 `title required`; pinned as expected failure in lib/reading-soundtrack.test.js.
+- src/layouts/BaseLayout.astro nav: check at 390px and 320px, light and dark, in the morning (night agent could not look).
