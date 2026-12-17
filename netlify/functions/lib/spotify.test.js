@@ -257,12 +257,13 @@ describe("exchangeCode / redirectUri / authorizeUrl", () => {
     expect(url.searchParams.get("state")).toBe("st8")
   })
 
-  // Known bug, written as the wanted behaviour. When Spotify answers a code
-  // exchange without a refresh_token, saveTokens stores `refresh_token:
-  // undefined`, which accessToken() later reads as "never connected".
-  it.fails("rejects a code exchange that has no refresh token", async () => {
+  // Without a refresh_token, accessToken() would read the saved tokens as
+  // "never connected", so the exchange must fail and save nothing.
+  it("rejects a code exchange that has no refresh token", async () => {
     fetchMock.mockResolvedValue(tokenAnswer({ refresh_token: undefined }))
-    await expect(exchangeCode(req, "abc")).rejects.toThrow()
+    await expect(exchangeCode(req, "abc")).rejects.toThrow(
+      "Spotify did not return a refresh token",
+    )
     expect(store.setJSON).not.toHaveBeenCalled()
   })
 })

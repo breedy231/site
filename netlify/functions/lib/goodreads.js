@@ -19,6 +19,25 @@ export class UpstreamError extends Error {
   }
 }
 
+// A saved answer older than this is not served in place of a live one.
+const MAX_CACHE_AGE_MS = 30 * 24 * 60 * 60 * 1000
+
+// `saved` is what the handler stored after its last good fetch:
+// { currentlyReading, recentlyRead, fetchedAt }. Returns the response body
+// (without fetchedAt) if it is well formed and at most 30 days old at `now`
+// (ms), else null.
+export function usableCache(saved, now) {
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return null
+  const { currentlyReading, recentlyRead, fetchedAt } = saved
+  if (typeof fetchedAt !== "number" || !Number.isFinite(fetchedAt)) return null
+  if (now - fetchedAt > MAX_CACHE_AGE_MS) return null
+  if (!Array.isArray(recentlyRead)) return null
+  if (currentlyReading === undefined) return null
+  if (currentlyReading !== null && typeof currentlyReading !== "object")
+    return null
+  return { currentlyReading, recentlyRead }
+}
+
 const NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" }
 
 const decodeEntities = value =>

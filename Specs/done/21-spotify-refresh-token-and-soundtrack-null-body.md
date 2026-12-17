@@ -12,7 +12,8 @@ undefined`, which `accessToken()` later reads as "never connected". Wanted:
    already falls back to the previous refresh token.)
 2. `reading-soundtrack.js` POST: a body of JSON `null` makes `body.title`
    throw outside the `try`, so the handler rejects. Wanted: 400
-   `{ error: "title required" }`.
+   `{ error: "Bad request" }` (see Scope; originally written as "title
+   required", corrected during the night shift).
 
 Surface: Netlify functions and `lib/spotify.js`. Prove it offline with the
 existing tests (`lib/spotify.test.js`, `lib/reading-soundtrack.test.js`).

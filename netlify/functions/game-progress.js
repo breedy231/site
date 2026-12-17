@@ -43,6 +43,7 @@ function sanitize(input) {
   if (input.stats && typeof input.stats === "object") {
     for (const [key, v] of Object.entries(input.stats)) {
       if (!ID_RE.test(key)) continue
+      if (typeof v !== "string" && !Number.isFinite(v)) continue
       out.stats[key] = String(v).slice(0, 16)
     }
   }
@@ -62,8 +63,9 @@ function sanitize(input) {
     }
   }
 
-  if (typeof input.pin === "string") out.pin = input.pin
-  else out.pin = null
+  if (typeof input.pin === "string" && ID_RE.test(input.pin)) {
+    out.pin = input.pin
+  }
 
   if (input.custom && typeof input.custom === "object") {
     for (const [regionId, list] of Object.entries(input.custom)) {
@@ -111,6 +113,9 @@ async function handleWrite(req, game) {
   try {
     body = JSON.parse(rawText)
   } catch {
+    return json({ error: "Bad request" }, 400)
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
     return json({ error: "Bad request" }, 400)
   }
 

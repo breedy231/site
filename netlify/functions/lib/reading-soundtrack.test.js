@@ -209,6 +209,7 @@ describe("POST body", () => {
 
   it.each([
     ["an empty object", {}],
+    ["an empty title", { title: "" }],
     ["a title of spaces", { title: "   " }],
   ])("answers 400 title required for %s", async (_label, body) => {
     const res = await post("picks", body)
@@ -225,12 +226,15 @@ describe("POST body", () => {
     expect(await res.json()).toEqual({ error: "step must be picks or build" })
   })
 
-  // Known bug, written as the wanted behaviour: `null` is valid JSON, but
-  // body.title throws outside the try block, so the handler rejects.
-  it.fails("answers 400 title required for a null body", async () => {
-    const res = await post("picks", null)
+  it.each([
+    ["null", null],
+    ["array", [{ title: "Dune" }]],
+    ["string", "Dune"],
+    ["number", 42],
+  ])("answers 400 Bad request for a %s body", async (_label, body) => {
+    const res = await post("picks", body)
     expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: "title required" })
+    expect(await res.json()).toEqual({ error: "Bad request" })
   })
 })
 
