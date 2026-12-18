@@ -186,6 +186,75 @@ describe("trakt-token write auth", () => {
   })
 })
 
+describe("trakt-token bad request bodies", () => {
+  function rawPost(text) {
+    return new Request("https://example.test/api/trakt-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Tracker-Key": KEY },
+      body: text,
+    })
+  }
+
+  function expectNothingSent() {
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(saveTokens).not.toHaveBeenCalled()
+  }
+
+  it("answers 400 Bad request for invalid JSON, without the parser's message", async () => {
+    const res = await handler(rawPost("{not json"))
+    const text = await res.text()
+    expect(res.status).toBe(400)
+    expect(JSON.parse(text)).toEqual({ message: "Bad request" })
+    expect(text).not.toContain("JSON")
+    expect(text).not.toContain("Unexpected")
+    expectNothingSent()
+  })
+
+  it("answers 400 Bad request for an empty body", async () => {
+    const res = await handler(rawPost(""))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ message: "Bad request" })
+    expectNothingSent()
+  })
+
+  it.each([
+    ["null", null],
+    ["an array", []],
+    ["a string", "abc123"],
+    ["a number", 7],
+  ])("answers 400 Bad request when the body is %s", async (_name, body) => {
+    const res = await handler(post({ key: KEY, body }))
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ message: "Bad request" })
+    expectNothingSent()
+  })
+
+  it.each([
+    ["a number", { code: 123 }],
+    ["an object", { code: {} }],
+    ["an empty string", { code: "" }],
+    ["a 600-character string", { code: "a".repeat(600) }],
+  ])(
+    "answers 400 Missing authorization code when code is %s",
+    async (_n, body) => {
+      const res = await handler(post({ key: KEY, body }))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({
+        message: "Missing authorization code",
+      })
+      expectNothingSent()
+    },
+  )
+
+  it("still accepts a code of exactly 512 characters", async () => {
+    const res = await handler(
+      post({ key: KEY, body: { code: "a".repeat(512) } }),
+    )
+    expect(res.status).toBe(200)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe("trakt-token logging", () => {
   it("never logs the code, the client id, the key or the body", async () => {
     await handler(post({ key: KEY }))

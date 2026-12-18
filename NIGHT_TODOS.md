@@ -1,5 +1,2 @@
-- netlify/functions/steam.js:80 — a 403 from GetRecentlyPlayedGames throws (502, or stale cache) although the header says private profiles are not an error (achievements 403 is handled); unverified whether Steam ever returns 403 there. Pinned as-is in lib/steam.test.js.
-- netlify/functions/steam.js:48 — a 403/401 from GetPlayerAchievements is reported as "private profile", but Steam also answers 403 for a bad or revoked STEAM_API_KEY, which would be silently hidden as a warning. Pinned as-is in lib/steam.test.js.
-- netlify/functions/trakt-token.js:146 — the catch returns { error: error.message } on the OAuth exchange, same leak pattern as history.js (spec 06); check whether it is key-gated before deciding.
-- netlify/functions/trending.js:25 — a 200 answer with no `items` (e.g. an error payload) counts as a loaded empty day; consider treating a missing `items` as a failed day (spec 09 says "array, possibly empty").
 - src/layouts/BaseLayout.astro nav: check at 390px and 320px, light and dark, in the morning (night agent could not look).
+- src/components/OAuthCallback.jsx:71 — reads only data.error, so the new 400 {message} from trakt-token.js (bad body / missing code) shows the generic "Failed to exchange code for token"; client is out of scope for spec 24.

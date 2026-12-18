@@ -5,6 +5,9 @@
 import { isAuthedForWrite } from "./lib/tracker-key.js"
 import { saveTokens } from "./lib/trakt-tokens.js"
 
+// Upper bound on the authorization code we will forward to Trakt.
+const MAX_CODE_LENGTH = 512
+
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -40,15 +43,28 @@ export default async function handler(req) {
   }
   if (!auth.ok) return json({ error: "Unauthorized" }, 401)
 
+  // A body that is not JSON, or not a JSON object, is the caller's mistake: 400
+  // with a fixed message (the parser's own text is not passed on).
+  let body
   try {
-    // Parse JSON body for modern Netlify functions
-    const body = await req.json()
-    const { code } = body
+    body = await req.json()
+  } catch {
+    return json({ message: "Bad request" }, 400)
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return json({ message: "Bad request" }, 400)
+  }
 
-    if (!code) {
-      return json({ message: "Missing authorization code" }, 400)
-    }
+  const { code } = body
+  if (
+    typeof code !== "string" ||
+    code === "" ||
+    code.length > MAX_CODE_LENGTH
+  ) {
+    return json({ message: "Missing authorization code" }, 400)
+  }
 
+  try {
     // Get the current host from the request headers
     const host = req.headers.get("host") || new URL(req.url).host
     const protocol = req.headers.get("x-forwarded-proto") || "https"

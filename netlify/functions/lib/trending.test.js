@@ -305,12 +305,79 @@ describe("handler", () => {
     expect((await get()).status).toBe(503)
   })
 
-  it("counts days that answer with no articles as loaded", async () => {
+  // A 200 answer with a real (empty) article list is a loaded day.
+  it("counts a day with `articles: []` as loaded", async () => {
+    for (let i = 0; i < 2; i++) fetchMock.mockResolvedValueOnce(ok([]))
+    fetchMock.mockResolvedValue(ok([{ article: "Good_Word", views: 3 }]))
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect((await res.json()).words).toEqual(["Good Word"])
+  })
+
+  it("counts 12 days of good-or-empty articles as enough (200)", async () => {
+    for (let i = 0; i < 6; i++) fetchMock.mockResolvedValueOnce(ok([]))
+    for (let i = 0; i < 6; i++) {
+      fetchMock.mockResolvedValueOnce(ok([{ article: "Good_Word", views: 3 }]))
+    }
+    for (let i = 0; i < 2; i++) {
+      fetchMock.mockResolvedValueOnce({ ok: false, status: 500 })
+    }
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Cache-Control")).toContain("s-maxage=21600")
+  })
+
+  // A 200 answer without an article list (an error payload, `{ items: [] }`)
+  // is a failed day, not an empty loaded one.
+  const bad = body => ({ ok: true, json: async () => body })
+
+  it("answers 502 no-store when all 14 days answer {}", async () => {
+    fetchMock.mockResolvedValue(bad({}))
+    const res = await get()
+    expect(res.status).toBe(502)
+    expect(res.headers.get("Cache-Control")).toBe("no-store")
+    expect(await res.json()).toEqual({ message: "No trending data available" })
+  })
+
+  it("answers 503 when 3 days answer { items: [] } (11 loaded)", async () => {
     for (let i = 0; i < 3; i++) {
-      fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+      fetchMock.mockResolvedValueOnce(bad({ items: [] }))
     }
     fetchMock.mockResolvedValue(ok([{ article: "Good_Word", views: 3 }]))
-    expect((await get()).status).toBe(200)
+    const res = await get()
+    expect(res.status).toBe(503)
+    expect(res.headers.get("Cache-Control")).toBe("no-store")
+    expect(await res.json()).toEqual({ message: "Trending data incomplete" })
+  })
+
+  it("answers 200 when 2 days answer {} (12 loaded)", async () => {
+    for (let i = 0; i < 2; i++) fetchMock.mockResolvedValueOnce(bad({}))
+    fetchMock.mockResolvedValue(ok([{ article: "Good_Word", views: 3 }]))
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect((await res.json()).words).toEqual(["Good Word"])
+  })
+
+  it.each([
+    ["null body", null],
+    ["articles is a string", { items: [{ articles: "oops" }] }],
+    ["articles is an object", { items: [{ articles: {} }] }],
+    ["articles is null", { items: [{ articles: null }] }],
+  ])("treats %s as a failed day", async (_name, body) => {
+    for (let i = 0; i < 3; i++) fetchMock.mockResolvedValueOnce(bad(body))
+    fetchMock.mockResolvedValue(ok([{ article: "Good_Word", views: 3 }]))
+    expect((await get()).status).toBe(503)
+  })
+
+  it("logs one line with the date, and no body, for a missing list", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    fetchMock.mockResolvedValueOnce(bad({ secret: "BODY-CONTENT" }))
+    fetchMock.mockResolvedValue(ok([{ article: "Good_Word", views: 3 }]))
+    await get()
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+    expect(errorSpy.mock.calls[0]).toHaveLength(1)
+    expect(errorSpy.mock.calls[0][0]).toContain("2026-12-04")
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("BODY-CONTENT")
   })
 
   it("answers 502 (not 503) when all 14 days failed", async () => {
