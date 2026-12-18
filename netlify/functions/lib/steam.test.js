@@ -277,10 +277,11 @@ describe("live fetch", () => {
     expect(init.headers["User-Agent"]).toBeTruthy()
   })
 
-  // Pinned as-is (see NIGHT_TODOS.md): Steam also answers 403 for a bad or
-  // revoked STEAM_API_KEY, which therefore looks like a private profile.
+  // Achievements alone refused (401 or 403) while playtime answers 200 is a
+  // private profile: a quiet warning. A 403 on every call is a key error
+  // (see "key error" below).
   it.each([401, 403])(
-    "treats achievements %i as a private profile",
+    "treats achievements %i alone as a private profile",
     async code => {
       route({ GetPlayerAchievements: () => status(code) })
       const res = await handler(req())
@@ -433,15 +434,17 @@ describe("live fetch", () => {
 })
 
 describe("upstream failure", () => {
-  // Looks wrong, pinned as-is (see NIGHT_TODOS.md): the file header says a
-  // private profile is not an error, but a 403 from recently-played throws.
-  it("treats a 403 from recently-played as an upstream failure", async () => {
+  it("treats a 403 from recently-played alone as a private profile", async () => {
     route({ GetRecentlyPlayedGames: () => status(403) })
     const res = await handler(req())
-    expect(res.status).toBe(502)
-    expect((await res.json()).error).toContain(
-      "GetRecentlyPlayedGames HTTP 403",
-    )
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.warning).toBe("Steam profile game details are private")
+    expect(body).toMatchObject({
+      playtime2w: null,
+      playtimeForever: 4000,
+      lastPlayed: 1700002000,
+    })
   })
 
   const cached = {
@@ -506,5 +509,123 @@ describe("upstream failure", () => {
     const res = await handler(req(`?appid=${APPID}&refresh=1`))
     expect(res.status).toBe(200)
     expect((await res.json()).stale).toBe(true)
+  })
+})
+
+describe("key error (403 on every call)", () => {
+  const STEAM_ID = "76561190000000000"
+  const ERROR = "Steam rejected the API key (HTTP 403 on every call)"
+  const all403 = {
+    GetPlayerAchievements: () => status(403),
+    GetRecentlyPlayedGames: () => status(403),
+    GetOwnedGames: () => status(403),
+  }
+  let errorSpy
+
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    errorSpy.mockRestore()
+  })
+
+  it("answers 502 with the key error, logs once, and never caches", async () => {
+    route(all403)
+    const res = await handler(req())
+    expect(res.status).toBe(502)
+    expect(res.headers.get("Cache-Control")).toBe("no-store")
+    const text = await res.text()
+    expect(JSON.parse(text)).toEqual({ error: ERROR })
+    expect(store.setJSON).not.toHaveBeenCalled()
+    expect(errorSpy).toHaveBeenCalledTimes(1)
+    const logged = errorSpy.mock.calls[0].map(String).join(" ")
+    for (const out of [text, logged]) {
+      expect(out).not.toContain("key123")
+      expect(out).not.toContain(STEAM_ID)
+      expect(out).not.toContain("http")
+    }
+  })
+
+  it("does not serve a stale cache for it", async () => {
+    store.get.mockResolvedValue({
+      achievements: { CACHED: 7 },
+      playtime2w: 1,
+      playtimeForever: 2,
+      lastPlayed: 3,
+      fetchedAt: NOW.getTime() - 60 * MINUTE,
+    })
+    route(all403)
+    const res = await handler(req())
+    expect(res.status).toBe(502)
+    expect(await res.json()).toEqual({ error: ERROR })
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("is still a private profile when owned-games answers 200", async () => {
+    route({
+      GetPlayerAchievements: () => status(403),
+      GetRecentlyPlayedGames: () => status(403),
+    })
+    const res = await handler(req())
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.warning).toBe("Steam profile game details are private")
+    expect(body.achievements).toEqual({})
+    expect(body.playtimeForever).toBe(4000)
+  })
+
+  it("is a private profile when achievements 200 but both playtime calls 403", async () => {
+    route({
+      GetRecentlyPlayedGames: () => status(403),
+      GetOwnedGames: () => status(403),
+    })
+    const res = await handler(req())
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.warning).toBe("Steam profile game details are private")
+    expect(body).toMatchObject({
+      playtime2w: null,
+      playtimeForever: null,
+      lastPlayed: null,
+    })
+    expect(body.achievements).toEqual({ A: 1700000000 })
+  })
+
+  it("is a private profile when recently-played is complete (owned-games not called)", async () => {
+    route({ GetPlayerAchievements: () => status(403) })
+    const res = await handler(req())
+    expect(res.status).toBe(200)
+    expect((await res.json()).warning).toMatch(/private/i)
+    expect(callsTo("GetOwnedGames")).toHaveLength(0)
+  })
+
+  it("keeps the generic failure when owned-games answers 500", async () => {
+    route({
+      GetPlayerAchievements: () => status(403),
+      GetRecentlyPlayedGames: () => status(403),
+      GetOwnedGames: () => status(500),
+    })
+    const res = await handler(req())
+    expect(res.status).toBe(502)
+    const { error } = await res.json()
+    expect(error).toContain("Steam request failed")
+    expect(error).toContain("GetOwnedGames HTTP 500")
+    expect(error).not.toContain("API key")
+  })
+
+  it("is not a key error when achievements answer 401 and playtime 403", async () => {
+    route({ ...all403, GetPlayerAchievements: () => status(401) })
+    const res = await handler(req())
+    expect(res.status).toBe(200)
+    expect((await res.json()).warning).toMatch(/private/i)
+  })
+
+  it("still throws on a 401 from recently-played", async () => {
+    route({ GetRecentlyPlayedGames: () => status(401) })
+    const res = await handler(req())
+    expect(res.status).toBe(502)
+    expect((await res.json()).error).toContain(
+      "Steam request failed: GetRecentlyPlayedGames HTTP 401",
+    )
   })
 })
