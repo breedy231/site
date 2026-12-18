@@ -13,8 +13,9 @@ import {
 
 const USER_AGENT = "brendanreed-site/1.0"
 
-// Resolves to the day's article array (possibly empty), or null if the day
-// could not be loaded.
+// Resolves to the day's article array, or null if the day failed to load. An
+// empty array (`articles: []`) is a loaded day; a 200 answer with no article
+// list at all is a failed one.
 async function fetchDay(daysAgo) {
   const { year, month, day } = dateParts(daysAgo)
   const url = `https://wikimedia.org/api/rest_v1/metrics/pageviews/top/en.wikipedia/all-access/${year}/${month}/${day}`
@@ -24,7 +25,12 @@ async function fetchDay(daysAgo) {
     })
     if (!res.ok) return null
     const data = await res.json()
-    return data?.items?.[0]?.articles || []
+    const articles = data?.items?.[0]?.articles
+    if (Array.isArray(articles)) return articles
+    // A 200 without an article list (an error payload, `{ items: [] }`) is a
+    // failed day. Log the date only, never the body.
+    console.error(`trending: no article list for ${year}-${month}-${day}`)
+    return null
   } catch (error) {
     console.error(
       `trending: failed to fetch pageviews for ${year}-${month}-${day}`,
