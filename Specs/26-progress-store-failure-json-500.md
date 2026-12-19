@@ -33,7 +33,7 @@ In:
   (`"Failed to save progress"`). For POST also read the body with
   `req.text()`, answer 413 `{ error: "Payload too large" }` over 64 KB
   (`Buffer.byteLength`), then `JSON.parse` (invalid -> existing 400 `Bad
-  request`). The 401 and plan checks stay first and unchanged.
+request`). The 401 and plan checks stay first and unchanged.
 - Tests, in the two existing files in `netlify/functions/lib/`: `store.get`
   rejecting gives 500 with the fixed body (assert the body does not contain the
   rejection message); `store.setJSON` rejecting gives 500 for a valid write;
