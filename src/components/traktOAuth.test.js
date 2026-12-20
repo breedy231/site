@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { STATE_STORAGE, beginLogin, readCallback } from "./traktOAuth"
+import {
+  EXCHANGE_FAILED,
+  STATE_STORAGE,
+  beginLogin,
+  exchangeErrorMessage,
+  readCallback,
+} from "./traktOAuth"
 
 function fakeStorage(initial = {}) {
   const data = new Map(Object.entries(initial))
@@ -126,5 +132,32 @@ describe("readCallback", () => {
       ok: false,
       reason: "state",
     })
+  })
+})
+
+describe("exchangeErrorMessage", () => {
+  it("prefers error over message", () => {
+    expect(exchangeErrorMessage({ error: "E", message: "M" })).toBe("E")
+  })
+
+  it("uses message when there is no error", () => {
+    expect(
+      exchangeErrorMessage({ message: "Missing authorization code" }),
+    ).toBe("Missing authorization code")
+  })
+
+  it("skips empty or non-string values", () => {
+    expect(exchangeErrorMessage({ error: "", message: "M" })).toBe("M")
+    expect(exchangeErrorMessage({ error: 5, message: "M" })).toBe("M")
+    expect(exchangeErrorMessage({ error: "", message: "" })).toBe(
+      EXCHANGE_FAILED,
+    )
+  })
+
+  it("gives the generic text for anything else", () => {
+    expect(EXCHANGE_FAILED).toBe("Failed to exchange code for token")
+    for (const data of [null, undefined, "oops", 42, {}, []]) {
+      expect(exchangeErrorMessage(data)).toBe(EXCHANGE_FAILED)
+    }
   })
 })
