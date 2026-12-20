@@ -29,7 +29,7 @@ In:
   `request()` helper and `setKeys`, and mocks `@netlify/blobs`). Build the
   failing request by giving `new Request(...)` a normal body and then
   overriding `text` on the object: `const r = request("PUT", { key: KEY,
-  body: "{}" }); r.text = () => Promise.reject(new Error("stream"))` (set it
+body: "{}" }); r.text = () => Promise.reject(new Error("stream"))` (set it
   with `Object.defineProperty` if plain assignment is rejected). Rows:
   valid key and failing `text()` gives 400 with `application/json` and an
   `error` field, and `store.setJSON` is not called; wrong key and failing
