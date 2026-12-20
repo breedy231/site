@@ -2,3 +2,5 @@
 - src/components/OAuthCallback.jsx:71 — reads only data.error, so the new 400 {message} from trakt-token.js (bad body / missing code) shows the generic "Failed to exchange code for token"; client is out of scope for spec 24.
 - netlify/functions/progress.js POST: a JSON body of null/[]/5 passes sanitize and overwrites saved checks with defaults; reject non-objects with 400 like game-progress.js:118 (out of scope of spec 26)
 - netlify/functions/game-progress.js:107, listening.js:43, reading-soundtrack.js:43: await req.text() is outside any try; a body-stream failure still gives Netlify's plain-text 500
+- src/components/headsup/customDecks.js:23 `isValidDeck` allows `words: []` and whitespace-only titles (spec 28 only said "array of strings"/"non-empty"); picker shows "0 words". Consider requiring `MIN_DECK_WORDS` and a trimmed title.
+- src/components/headsup/customDecks.js:51 `createCustomDeck` id is `custom-<Date.now()>`; two saves in the same millisecond share an id (delete would remove both).
