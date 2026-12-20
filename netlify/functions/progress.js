@@ -12,6 +12,7 @@ import { getStore } from "@netlify/blobs"
 import { isAuthed } from "./lib/auth-cookie.js"
 
 const STORE_NAME = "lang-plan"
+const MAX_BODY_BYTES = 64 * 1024
 
 // Whitelist of known plans: query value -> { blob key, default start date }.
 // `plan` omitted/absent maps to the legacy honeymoon plan for backward compat.
@@ -49,22 +50,41 @@ export default async function handler(req) {
   if (!plan) return json({ error: "Unknown plan" }, 400)
 
   // Strong consistency so a write on one device is immediately visible on another.
-  const store = getStore({ name: STORE_NAME, consistency: "strong" })
-  const defaultState = { checked: {}, start: plan.start }
+  const openStore = () => getStore({ name: STORE_NAME, consistency: "strong" })
 
   if (req.method === "GET") {
-    const data = await store.get(plan.key, { type: "json" })
-    return json(data ?? defaultState, 200)
+    try {
+      const data = await openStore().get(plan.key, { type: "json" })
+      return json(data ?? { checked: {}, start: plan.start }, 200)
+    } catch (error) {
+      console.error("Error in progress function:", error)
+      return json({ error: "Failed to load progress" }, 500)
+    }
   }
 
   if (req.method === "POST") {
-    let body
+    let rawText
     try {
-      body = await req.json()
+      rawText = await req.text()
     } catch {
       return json({ error: "Bad request" }, 400)
     }
-    await store.setJSON(plan.key, sanitize(body, plan.start))
+    // Limits what is parsed and stored; the body is already read by now.
+    if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
+      return json({ error: "Payload too large" }, 413)
+    }
+    let body
+    try {
+      body = JSON.parse(rawText)
+    } catch {
+      return json({ error: "Bad request" }, 400)
+    }
+    try {
+      await openStore().setJSON(plan.key, sanitize(body, plan.start))
+    } catch (error) {
+      console.error("Error in progress function:", error)
+      return json({ error: "Failed to save progress" }, 500)
+    }
     return new Response(null, { status: 204 })
   }
 

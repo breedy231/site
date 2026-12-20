@@ -4,7 +4,7 @@ import {
   readTrackerKey,
   saveTrackerKey,
 } from "./trackerKey"
-import { readCallback } from "./traktOAuth"
+import { exchangeErrorMessage, readCallback } from "./traktOAuth"
 
 const NOT_STARTED_HERE =
   "This sign-in link wasn't started from this browser. Start again from /now?admin."
@@ -68,7 +68,7 @@ const OAuthCallback = () => {
         return
       }
       if (!response.ok) {
-        throw new Error(data.error || "Failed to exchange code for token")
+        throw new Error(exchangeErrorMessage(data))
       }
 
       // Only a local dev server sends the tokens back.
@@ -135,8 +135,8 @@ You can now restart your development server.`)
 
   if (!mounted) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50">
-        <div className="max-w-xl rounded-lg bg-white p-6 shadow-md">
+      <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+        <div className="w-full max-w-xl rounded-lg bg-white p-6 shadow-md">
           <h1 className="mb-4 text-2xl font-bold">Loading...</h1>
           <p>Initializing Trakt authentication...</p>
         </div>
@@ -146,8 +146,8 @@ You can now restart your development server.`)
 
   if (error) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50">
-        <div className="max-w-xl rounded-lg bg-white p-6 shadow-md">
+      <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+        <div className="w-full max-w-xl rounded-lg bg-white p-6 shadow-md">
           <h1 className="mb-4 text-2xl font-bold text-red-600">
             Authentication Error
           </h1>
@@ -169,10 +169,10 @@ You can now restart your development server.`)
 
   if (retry) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50">
+      <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
         <form
           onSubmit={submitRetry}
-          className="max-w-xl rounded-lg bg-white p-6 shadow-md"
+          className="w-full max-w-xl rounded-lg bg-white p-6 shadow-md"
         >
           <h1 className="mb-4 text-2xl font-bold">Trakt Authentication</h1>
           <p className="mb-4" role="alert">
@@ -203,10 +203,10 @@ You can now restart your development server.`)
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50">
-      <div className="max-w-xl rounded-lg bg-white p-6 shadow-md">
+    <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+      <div className="w-full max-w-xl rounded-lg bg-white p-6 shadow-md">
         <h1 className="mb-4 text-2xl font-bold">Trakt Authentication</h1>
-        <pre className="rounded bg-gray-100 p-4 whitespace-pre-wrap">
+        <pre className="rounded bg-gray-100 p-4 break-all whitespace-pre-wrap">
           {status}
         </pre>
       </div>

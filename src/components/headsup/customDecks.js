@@ -6,12 +6,32 @@ const STORAGE_KEY = "headsupCustomDecks"
 export const MIN_DECK_WORDS = 5
 export const MAX_TITLE_LENGTH = 40
 
+function isNonEmptyString(value) {
+  return typeof value === "string" && value !== ""
+}
+
+// Saved data is untouched user data and may be damaged (hand-edited, older
+// builds, partial writes). Anything the picker would crash on is skipped.
+function isValidDeck(deck) {
+  return (
+    typeof deck === "object" &&
+    deck !== null &&
+    !Array.isArray(deck) &&
+    isNonEmptyString(deck.id) &&
+    isNonEmptyString(deck.title) &&
+    Array.isArray(deck.words) &&
+    deck.words.every(word => typeof word === "string")
+  )
+}
+
+// Never throws. Invalid entries are dropped from the result only; storage is
+// not rewritten here (the next save writes back just the valid decks).
 export function loadCustomDecks() {
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (!stored) return []
     const parsed = JSON.parse(stored)
-    return Array.isArray(parsed) ? parsed : []
+    return Array.isArray(parsed) ? parsed.filter(isValidDeck) : []
   } catch {
     return []
   }

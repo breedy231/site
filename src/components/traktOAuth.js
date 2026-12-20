@@ -49,3 +49,20 @@ export function readCallback(search, storage) {
   if (!code) return { ok: false, reason: "no-code" }
   return { ok: true, code }
 }
+
+export const EXCHANGE_FAILED = "Failed to exchange code for token"
+
+/**
+ * The text to show when trakt-token.js answers with a non-OK status. Its
+ * errors use `error` (upstream failures) or `message` (bad request, 405);
+ * anything else gets the generic text.
+ */
+export function exchangeErrorMessage(data) {
+  if (data && typeof data === "object") {
+    for (const key of ["error", "message"]) {
+      const value = data[key]
+      if (typeof value === "string" && value) return value
+    }
+  }
+  return EXCHANGE_FAILED
+}

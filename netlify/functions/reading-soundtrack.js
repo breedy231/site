@@ -118,15 +118,20 @@ export default async function handler(req) {
   if (req.method === "GET") {
     const title = str(url.searchParams.get("title"), 200)
     const chapter = str(url.searchParams.get("chapter"), 120)
-    const [result, tokens] = await Promise.all([
-      title
-        ? store().get(RESULT_PREFIX + soundtrackKey(title, chapter), {
-            type: "json",
-          })
-        : null,
-      store().getMetadata("spotify-tokens"),
-    ])
-    return json({ result: result ?? null, spotifyConnected: Boolean(tokens) })
+    try {
+      const [result, tokens] = await Promise.all([
+        title
+          ? store().get(RESULT_PREFIX + soundtrackKey(title, chapter), {
+              type: "json",
+            })
+          : null,
+        store().getMetadata("spotify-tokens"),
+      ])
+      return json({ result: result ?? null, spotifyConnected: Boolean(tokens) })
+    } catch (err) {
+      console.error("reading-soundtrack GET failed:", err)
+      return json({ error: "Failed to load soundtrack" }, 500)
+    }
   }
 
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405)
