@@ -5,3 +5,4 @@
 - src/components/headsup/customDecks.js:51 `createCustomDeck` id is `custom-<Date.now()>`; two saves in the same millisecond share an id (delete would remove both).
 - src/components/OAuthCallback.jsx:66 `data.retry` throws a TypeError when a 502 body is JSON `null` (caught, but shows "Authentication failed" without the server text); use `data?.retry`.
 - src/components/OAuthCallback.jsx:152 error card has no `role="alert"` (the retry message at :178 does).
+- src/components/games/useSteam.js:29 `formatPlaytimeLine` prints "last played Invalid Date" for a truthy non-numeric `lastPlayed` (e.g. a string); steam.js only sends number|null so it is latent, not live.
