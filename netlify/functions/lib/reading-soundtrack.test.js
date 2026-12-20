@@ -160,6 +160,43 @@ describe("GET", () => {
     await get("?title=%20%20")
     expect(mocks.store.get).not.toHaveBeenCalled()
   })
+
+  it.each([
+    ["store().get", () => mocks.store.get],
+    ["store().getMetadata", () => mocks.store.getMetadata],
+  ])(
+    "answers a fixed JSON 500 and logs when %s rejects",
+    async (_label, target) => {
+      target().mockRejectedValue(new Error("blobs-secret-detail"))
+      const res = await get("?title=Dune")
+      expect(res.status).toBe(500)
+      expect(res.headers.get("Content-Type")).toBe("application/json")
+      const text = await res.text()
+      expect(JSON.parse(text)).toEqual({ error: "Failed to load soundtrack" })
+      expect(text).not.toContain("blobs-secret-detail")
+      expect(console.error).toHaveBeenCalledTimes(1)
+      expect(console.error).toHaveBeenCalledWith(
+        "reading-soundtrack GET failed:",
+        expect.objectContaining({ message: "blobs-secret-detail" }),
+      )
+    },
+  )
+
+  it("answers a JSON 500 when getMetadata rejects without a title", async () => {
+    mocks.store.getMetadata.mockRejectedValue(new Error("boom"))
+    const res = await get()
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: "Failed to load soundtrack" })
+  })
+
+  it("answers a JSON 500 when store().get throws synchronously", async () => {
+    mocks.store.get.mockImplementation(() => {
+      throw new Error("sync boom")
+    })
+    const res = await get("?title=Dune")
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: "Failed to load soundtrack" })
+  })
 })
 
 describe("method and auth", () => {
