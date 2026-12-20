@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const store = {
   get: vi.fn(),
@@ -124,5 +124,109 @@ describe("progress.js method handling", () => {
       req("https://x/api/progress", { method: "DELETE" }),
     )
     expect(res.status).toBe(405)
+  })
+})
+
+describe("progress.js store failures", () => {
+  let errorSpy
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    errorSpy.mockRestore()
+  })
+
+  it("answers a JSON 500 when store.get rejects on GET", async () => {
+    store.get.mockRejectedValue(new Error("blobs secret detail"))
+    const res = await handler(req("https://x/api/progress"))
+    expect(res.status).toBe(500)
+    expect(res.headers.get("Content-Type")).toBe("application/json")
+    const text = await res.text()
+    expect(JSON.parse(text)).toEqual({ error: "Failed to load progress" })
+    expect(text).not.toContain("blobs secret detail")
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Error in progress function:",
+      expect.any(Error),
+    )
+  })
+
+  it("answers a JSON 500 when getStore throws on GET", async () => {
+    getStore.mockImplementationOnce(() => {
+      throw new Error("no blobs context")
+    })
+    const res = await handler(req("https://x/api/progress"))
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: "Failed to load progress" })
+  })
+
+  it("answers a JSON 500 when store.setJSON rejects on POST", async () => {
+    store.setJSON.mockRejectedValue(new Error("blobs secret detail"))
+    const res = await handler(
+      req("https://x/api/progress", { method: "POST", body: { checked: {} } }),
+    )
+    expect(res.status).toBe(500)
+    expect(res.headers.get("Content-Type")).toBe("application/json")
+    const text = await res.text()
+    expect(JSON.parse(text)).toEqual({ error: "Failed to save progress" })
+    expect(text).not.toContain("blobs secret detail")
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Error in progress function:",
+      expect.any(Error),
+    )
+  })
+
+  it("answers a JSON 500 when getStore throws on POST", async () => {
+    getStore.mockImplementationOnce(() => {
+      throw new Error("no blobs context")
+    })
+    const res = await handler(
+      req("https://x/api/progress", { method: "POST", body: { checked: {} } }),
+    )
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: "Failed to save progress" })
+  })
+
+  it("still answers 401 first when the store would fail", async () => {
+    isAuthed.mockReturnValue(false)
+    store.get.mockRejectedValue(new Error("boom"))
+    const res = await handler(req("https://x/api/progress"))
+    expect(res.status).toBe(401)
+  })
+})
+
+describe("progress.js POST body size", () => {
+  it("answers 413 over 64 KB and does not write", async () => {
+    const res = await handler(
+      new Request("https://x/api/progress", {
+        method: "POST",
+        body: JSON.stringify({ checked: {}, pad: "x".repeat(65 * 1024) }),
+      }),
+    )
+    expect(res.status).toBe(413)
+    expect(await res.json()).toEqual({ error: "Payload too large" })
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("measures the limit in bytes, not characters", async () => {
+    // 40,000 two-byte characters: 40 K characters, 80 KB.
+    const res = await handler(
+      new Request("https://x/api/progress", {
+        method: "POST",
+        body: JSON.stringify({ pad: "é".repeat(40000) }),
+      }),
+    )
+    expect(res.status).toBe(413)
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("still accepts a normal body with 204", async () => {
+    const res = await handler(
+      req("https://x/api/progress", {
+        method: "POST",
+        body: { checked: { a: 1 }, start: "2026-11-09" },
+      }),
+    )
+    expect(res.status).toBe(204)
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
   })
 })

@@ -119,11 +119,16 @@ async function handleWrite(req, game) {
     return json({ error: "Bad request" }, 400)
   }
 
-  const store = getStore({ name: STORE_NAME, consistency: "strong" })
-  await store.setJSON(game, {
-    ...sanitize(body),
-    updatedAt: new Date().toISOString(),
-  })
+  try {
+    const store = getStore({ name: STORE_NAME, consistency: "strong" })
+    await store.setJSON(game, {
+      ...sanitize(body),
+      updatedAt: new Date().toISOString(),
+    })
+  } catch (error) {
+    console.error("Error in game-progress function:", error)
+    return json({ error: "Failed to save progress" }, 500)
+  }
   return new Response(null, { status: 204 })
 }
 
@@ -139,8 +144,14 @@ export default async function handler(req) {
   }
 
   if (req.method === "GET") {
-    const store = getStore({ name: STORE_NAME, consistency: "strong" })
-    const data = await store.get(game, { type: "json" })
+    let data
+    try {
+      const store = getStore({ name: STORE_NAME, consistency: "strong" })
+      data = await store.get(game, { type: "json" })
+    } catch (error) {
+      console.error("Error in game-progress function:", error)
+      return json({ error: "Failed to load progress" }, 500)
+    }
     return new Response(JSON.stringify(data ?? {}), {
       status: 200,
       headers: {

@@ -455,3 +455,72 @@ describe("rejects bad shapes", () => {
     expect(out.stats).toEqual({ ok: "5" })
   })
 })
+
+describe("store failures", () => {
+  let errorSpy
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    errorSpy.mockRestore()
+  })
+
+  it("answers a JSON 500 when store.get rejects on GET", async () => {
+    store.get.mockRejectedValue(new Error("blobs secret detail"))
+    const res = await handler(request("GET"))
+    expect(res.status).toBe(500)
+    expect(res.headers.get("Content-Type")).toBe("application/json")
+    expect(res.headers.get("Cache-Control")).toBeNull()
+    const text = await res.text()
+    expect(JSON.parse(text)).toEqual({ error: "Failed to load progress" })
+    expect(text).not.toContain("blobs secret detail")
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Error in game-progress function:",
+      expect.any(Error),
+    )
+  })
+
+  it("answers a JSON 500 when getStore throws on GET", async () => {
+    getStore.mockImplementationOnce(() => {
+      throw new Error("no blobs context")
+    })
+    const res = await handler(request("GET"))
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: "Failed to load progress" })
+  })
+
+  it.each(["PUT", "POST"])(
+    "answers a JSON 500 when store.setJSON rejects on %s",
+    async method => {
+      store.setJSON.mockRejectedValue(new Error("blobs secret detail"))
+      const res = await handler(
+        request(method, { key: KEY, body: JSON.stringify({ done: { a: 1 } }) }),
+      )
+      expect(res.status).toBe(500)
+      expect(res.headers.get("Content-Type")).toBe("application/json")
+      const text = await res.text()
+      expect(JSON.parse(text)).toEqual({ error: "Failed to save progress" })
+      expect(text).not.toContain("blobs secret detail")
+      expect(errorSpy).toHaveBeenCalledWith(
+        "Error in game-progress function:",
+        expect.any(Error),
+      )
+    },
+  )
+
+  it("answers a JSON 500 when getStore throws on a write", async () => {
+    getStore.mockImplementationOnce(() => {
+      throw new Error("no blobs context")
+    })
+    const res = await put({})
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: "Failed to save progress" })
+  })
+
+  it("still answers 401 before touching a failing store", async () => {
+    store.setJSON.mockRejectedValue(new Error("boom"))
+    const res = await handler(request("PUT", { key: "wrong", body: "{}" }))
+    expect(res.status).toBe(401)
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+})

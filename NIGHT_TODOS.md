@@ -1,2 +1,4 @@
 - src/layouts/BaseLayout.astro nav: check at 390px and 320px, light and dark, in the morning (night agent could not look).
 - src/components/OAuthCallback.jsx:71 — reads only data.error, so the new 400 {message} from trakt-token.js (bad body / missing code) shows the generic "Failed to exchange code for token"; client is out of scope for spec 24.
+- netlify/functions/progress.js POST: a JSON body of null/[]/5 passes sanitize and overwrites saved checks with defaults; reject non-objects with 400 like game-progress.js:118 (out of scope of spec 26)
+- netlify/functions/game-progress.js:107, listening.js:43, reading-soundtrack.js:43: await req.text() is outside any try; a body-stream failure still gives Netlify's plain-text 500
