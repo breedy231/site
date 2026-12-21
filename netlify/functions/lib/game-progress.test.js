@@ -202,6 +202,40 @@ describe("write body", () => {
     expect(store.setJSON).not.toHaveBeenCalled()
   })
 
+  describe("when the body stream fails", () => {
+    // A client that drops mid-upload makes req.text() reject.
+    const failingRequest = (method, opts) => {
+      const r = request(method, { body: "{}", ...opts })
+      Object.defineProperty(r, "text", {
+        value: () => Promise.reject(new Error("stream")),
+      })
+      return r
+    }
+
+    it.each(["PUT", "POST"])(
+      "answers a JSON 400 on %s and stores nothing",
+      async method => {
+        const res = await handler(failingRequest(method, { key: KEY }))
+        expect(res.status).toBe(400)
+        expect(res.headers.get("Content-Type")).toBe("application/json")
+        expect(await res.json()).toEqual({ error: "Bad request" })
+        expect(store.setJSON).not.toHaveBeenCalled()
+      },
+    )
+
+    it("still answers 401 for a wrong key (auth first)", async () => {
+      const res = await handler(failingRequest("PUT", { key: "wrong" }))
+      expect(res.status).toBe(401)
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it("still answers 503 when no key is configured (auth first)", async () => {
+      setKeys()
+      const res = await handler(failingRequest("PUT", { key: KEY }))
+      expect(res.status).toBe(503)
+    })
+  })
+
   it("accepts POST like PUT and saves under the slug", async () => {
     const res = await handler(
       request("POST", { key: KEY, game: "hollow-knight", body: "{}" }),
