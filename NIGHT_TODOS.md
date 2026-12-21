@@ -5,3 +5,6 @@
 - src/components/OAuthCallback.jsx:66 `data.retry` throws a TypeError when a 502 body is JSON `null` (caught, but shows "Authentication failed" without the server text); use `data?.retry`.
 - src/components/OAuthCallback.jsx:152 error card has no `role="alert"` (the retry message at :178 does).
 - src/components/games/useSteam.js:29 `formatPlaytimeLine` prints "last played Invalid Date" for a truthy non-numeric `lastPlayed` (e.g. a string); steam.js only sends number|null so it is latent, not live.
+- src/components/OAuthCallback.jsx:84 a 200 reply with a `null` JSON body shows "Authentication successful! Tokens have been saved automatically" without checking the body is an object.
+- src/components/OAuthCallback.jsx:67 a 502 with `retry: true` but no string `error` sets an empty retry message; could use `exchangeErrorMessage(data)`.
+- src/components/OAuthCallback.jsx:149 the Authentication Error card (and the other cards) have no `dark:` classes.

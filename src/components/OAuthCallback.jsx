@@ -63,7 +63,7 @@ const OAuthCallback = () => {
         throw new Error("Invalid response format from server")
       }
 
-      if (response.status === 502 && data.retry) {
+      if (response.status === 502 && data?.retry) {
         setRetry({ message: data.error, needsKey: false })
         return
       }
@@ -72,7 +72,7 @@ const OAuthCallback = () => {
       }
 
       // Only a local dev server sends the tokens back.
-      if (import.meta.env.DEV && data.access_token) {
+      if (import.meta.env.DEV && data?.access_token) {
         setStatus(`
 Authentication successful! Add these to your .env file:
 
@@ -151,7 +151,10 @@ You can now restart your development server.`)
           <h1 className="mb-4 text-2xl font-bold text-red-600">
             Authentication Error
           </h1>
-          <div className="rounded border border-red-200 bg-red-50 p-4">
+          <div
+            className="rounded border border-red-200 bg-red-50 p-4"
+            role="alert"
+          >
             {error}
           </div>
           <div className="mt-4">
