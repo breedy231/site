@@ -39,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 describe("loadCustomDecks", () => {
@@ -123,6 +124,52 @@ describe("createCustomDeck", () => {
       },
     })
     expect(() => createCustomDeck("Pub Quiz", ["a"])).not.toThrow()
+  })
+
+  describe("ids in the same millisecond", () => {
+    const words = ["a", "b", "c", "d", "e"]
+
+    it("gives two decks different custom-<number> ids", () => {
+      vi.spyOn(Date, "now").mockReturnValue(5000)
+      const first = createCustomDeck("One", words)
+      const second = createCustomDeck("Two", words)
+      expect(first.id).toBe("custom-5000")
+      expect(second.id).not.toBe(first.id)
+      expect(first.id).toMatch(/^custom-\d+$/)
+      expect(second.id).toMatch(/^custom-\d+$/)
+      expect(loadCustomDecks()).toEqual([first, second])
+    })
+
+    it("keeps skipping ids that are already taken", () => {
+      vi.spyOn(Date, "now").mockReturnValue(5000)
+      const ids = ["One", "Two", "Three"].map(
+        title => createCustomDeck(title, words).id,
+      )
+      expect(new Set(ids).size).toBe(3)
+    })
+
+    it("deleting the first deck leaves the second", () => {
+      vi.spyOn(Date, "now").mockReturnValue(5000)
+      const first = createCustomDeck("One", words)
+      const second = createCustomDeck("Two", words)
+      deleteCustomDeck(first.id)
+      expect(loadCustomDecks()).toEqual([second])
+    })
+
+    it("leaves the id unchanged when the timestamp is free", () => {
+      vi.spyOn(Date, "now").mockReturnValue(5000)
+      createCustomDeck("One", words)
+      Date.now.mockReturnValue(9000)
+      expect(createCustomDeck("Two", words).id).toBe("custom-9000")
+    })
+
+    it("importing two different decks in one millisecond keeps both", () => {
+      vi.spyOn(Date, "now").mockReturnValue(5000)
+      const a = importCustomDeck("One", words)
+      const b = importCustomDeck("Two", ["v", "w", "x", "y", "z"])
+      expect(a.deck.id).not.toBe(b.deck.id)
+      expect(loadCustomDecks()).toEqual([a.deck, b.deck])
+    })
   })
 })
 

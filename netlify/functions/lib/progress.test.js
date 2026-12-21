@@ -116,6 +116,36 @@ describe("progress.js POST sanitize", () => {
     const res = await handler(malformed)
     expect(res.status).toBe(400)
   })
+
+  // Raw text on purpose: the req helper drops a falsy body such as null.
+  it.each(["null", "[]", "5", '"x"', "true"])(
+    "400s on valid JSON that is not an object (%s) and does not write",
+    async raw => {
+      const res = await handler(
+        new Request("https://x/api/progress?plan=spanish", {
+          method: "POST",
+          body: raw,
+        }),
+      )
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: "Bad request" })
+      expect(store.setJSON).not.toHaveBeenCalled()
+    },
+  )
+
+  it("still saves the plan default for an empty object", async () => {
+    const res = await handler(
+      req("https://x/api/progress?plan=spanish", {
+        method: "POST",
+        body: {},
+      }),
+    )
+    expect(res.status).toBe(204)
+    expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+      checked: {},
+      start: "2026-11-02",
+    })
+  })
 })
 
 describe("progress.js method handling", () => {

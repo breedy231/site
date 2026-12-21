@@ -104,7 +104,13 @@ async function handleWrite(req, game) {
   }
   if (!auth.ok) return json({ error: "Unauthorized" }, 401)
 
-  const rawText = await req.text()
+  let rawText
+  try {
+    rawText = await req.text()
+  } catch {
+    // The client dropped mid-upload and the body stream failed.
+    return json({ error: "Bad request" }, 400)
+  }
   if (Buffer.byteLength(rawText, "utf8") > MAX_BODY_BYTES) {
     return json({ error: "Payload too large" }, 413)
   }

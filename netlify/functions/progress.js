@@ -79,6 +79,11 @@ export default async function handler(req) {
     } catch {
       return json({ error: "Bad request" }, 400)
     }
+    // Valid JSON that is not an object would sanitize to the defaults and
+    // overwrite the saved progress; refuse it instead.
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return json({ error: "Bad request" }, 400)
+    }
     try {
       await openStore().setJSON(plan.key, sanitize(body, plan.start))
     } catch (error) {

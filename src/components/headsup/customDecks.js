@@ -1,6 +1,7 @@
 // Custom decks the player creates in-session, persisted to localStorage.
 // Deck shape matches built-in decks plus a `custom: true` marker:
 // { id: "custom-<timestamp>", title, emoji: "✏️", words, custom: true }
+// The timestamp is bumped when needed so ids are unique.
 const STORAGE_KEY = "headsupCustomDecks"
 
 export const MIN_DECK_WORDS = 5
@@ -47,15 +48,19 @@ function saveCustomDecks(decks) {
 
 // title: string, words: array of already-trimmed, deduped word strings
 export function createCustomDeck(title, words) {
+  const existing = loadCustomDecks()
+  // Two saves in the same millisecond must not share an id (delete and the
+  // picker's list key use it), so bump the number until it is free.
+  let stamp = Date.now()
+  while (existing.some(other => other.id === "custom-" + stamp)) stamp++
   const deck = {
-    id: "custom-" + Date.now(),
+    id: "custom-" + stamp,
     title,
     emoji: "✏️",
     words,
     custom: true,
   }
-  const decks = [...loadCustomDecks(), deck]
-  saveCustomDecks(decks)
+  saveCustomDecks([...existing, deck])
   return deck
 }
 

@@ -160,6 +160,21 @@ describe("POST (start the connect)", () => {
     const [a, b] = store.setJSON.mock.calls.map(c => c[1].state)
     expect(a).not.toBe(b)
   })
+
+  it("answers a JSON 500 when the state cannot be saved", async () => {
+    store.setJSON.mockRejectedValue(new Error("blobs down"))
+    const res = await post()
+    expect(res.status).toBe(500)
+    expect(res.headers.get("Content-Type")).toBe("application/json")
+    const text = await res.text()
+    expect(JSON.parse(text)).toEqual({
+      error: "Could not start the Spotify connect",
+    })
+    const [, saved] = store.setJSON.mock.calls[0]
+    expect(text).not.toContain(saved.state)
+    expect(console.error).toHaveBeenCalledTimes(1)
+    expectNothingSensitiveLogged()
+  })
 })
 
 describe("other methods", () => {
@@ -266,6 +281,49 @@ describe("GET (Spotify's redirect)", () => {
     const res = await get(`?code=${CODE}&state=${STATE}`)
     expectRedirect(res, "failed")
     expect(store.delete).toHaveBeenCalledTimes(1)
+    expect(console.error).toHaveBeenCalledTimes(1)
+    expectNothingSensitiveLogged()
+  })
+
+  it("redirects failed when the saved state cannot be read", async () => {
+    store.get.mockRejectedValue(new Error("blobs down"))
+    const res = await get(`?code=${CODE}&state=${STATE}`)
+    expectRedirect(res, "failed")
+    expect(exchangeCode).not.toHaveBeenCalled()
+    expect(store.delete).not.toHaveBeenCalled()
+    expect(console.error).toHaveBeenCalledTimes(1)
+    expectNothingSensitiveLogged()
+  })
+
+  it.each([
+    ["state is a number", { state: 12345 }],
+    ["state is missing", { state: undefined }],
+    ["expires_at is a string", { expires_at: "soon" }],
+    ["expires_at is missing", { expires_at: undefined }],
+  ])(
+    "redirects bad-state, without throwing, when the saved %s",
+    async (_label, overrides) => {
+      savedState(overrides)
+      const res = await get(`?code=${CODE}&state=${STATE}`)
+      expectRedirect(res, "bad-state")
+      expect(exchangeCode).not.toHaveBeenCalled()
+      expect(store.delete).not.toHaveBeenCalled()
+    },
+  )
+
+  it("redirects bad-state when the saved blob is not an object", async () => {
+    store.get.mockResolvedValue("garbage")
+    const res = await get(`?code=${CODE}&state=${STATE}`)
+    expectRedirect(res, "bad-state")
+    expect(exchangeCode).not.toHaveBeenCalled()
+  })
+
+  it("redirects failed, without exchanging, when the state cannot be deleted", async () => {
+    savedState()
+    store.delete.mockRejectedValue(new Error("blobs down"))
+    const res = await get(`?code=${CODE}&state=${STATE}`)
+    expectRedirect(res, "failed")
+    expect(exchangeCode).not.toHaveBeenCalled()
     expect(console.error).toHaveBeenCalledTimes(1)
     expectNothingSensitiveLogged()
   })
