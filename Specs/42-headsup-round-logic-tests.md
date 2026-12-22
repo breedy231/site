@@ -56,9 +56,9 @@ In:
   - `bestUpdate`: `(null, -2)` saves with `isNewBest false`; `(5, 7)` saves
     with `isNewBest true`; `(5, 5)` and `(5, 3)` keep 5, `shouldSave false`,
     `isNewBest false`.
-  These pass before and after the move (a pure refactor); the proof that the
-  move is clean is the build plus the same results from the old inline code,
-  which you can check by reading it side by side.
+    These pass before and after the move (a pure refactor); the proof that the
+    move is clean is the build plus the same results from the old inline code,
+    which you can check by reading it side by side.
 
 Out: the tilt, timer, sound and fullscreen hooks, `CategoryPicker`, the UI.
 Do not edit `useTiltControls.js`.
