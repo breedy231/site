@@ -21,8 +21,9 @@ items in a region, 100 are kept, so the newest is lost. The answer is 204 each t
 - `maxLength` on the note text area, the stat inputs and the "Add an item" input.
   (`maxLength` and `slice` both count UTF-16 units, so they agree.)
 - A region with 100 custom items: the add form is disabled in the same way as without a key, with the
-  placeholder "List is full (100 items)". Pass `full` from the callers in `GameTracker.jsx` and
-  `RegionSection.jsx`.
+  placeholder "List is full (100 items)". Pass `full` to `AddItemForm` from
+  `GameTracker.jsx`. `RegionSection.jsx` has its own inline add form and does not use
+  `AddItemForm`: give it the same `maxLength`, disabled state and placeholder.
 - A pure `canAddCustom(custom, regionId)` in `selectors.js` decides this. The add handler in
   `GameTracker.jsx` also checks it.
 

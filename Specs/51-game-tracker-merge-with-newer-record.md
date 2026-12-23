@@ -32,15 +32,15 @@ since.
     apply unsent edits on top. Never send `none` for "unknown".
   - Any other failure: `sending` goes back in front of `pending`; spec 48 applies.
 - `verifyKey` sends the state the same way. A 409 there means the key was accepted.
-- `flush()`:
-  - nothing in flight: send with the header, as above.
-  - a save in flight: send the newest full state WITHOUT the header. The page may die
-    before it learns the new version, and with the old version this save would be
-    refused. If it lands first, the running save gets a 409 and changes nothing. If it
-    lands second, it contains the first. Afterwards the version is unknown (204).
-    Known gap, state it in a comment: if another device saved while this one was
-    being hidden with a save in flight, this last save covers that change. The daily
-    copy (spec 45) is the way back.
+- `flush()` always sends the header, also beside a save in flight: the newest full
+  state with `X-Base-Updated-At: baseVersion`. Never save without the header: a tab
+  loaded long ago would then erase what another device saved since. If the running
+  save lands first, the flush gets a 409. If the page is still alive, the 409 rule
+  above merges and saves again. If the page was killed, only the edits made during
+  that last save are lost. State this in a comment.
+- Spec 48's extra send after a flush beside a save is no longer needed, because the
+  version check refuses the older request when it lands last. Remove it, but the state
+  is clean only when a 200 covered the newest edits.
 - For the same item changed on both sides, this page's change wins. No question is
   asked and no text is added.
 
@@ -57,7 +57,8 @@ survives a merge; two sync objects making alternating changes end equal on the
 server after both save; a custom item added on each side keeps both; an edit made
 while a 409 is being handled is kept; three 409s stop and retry later; a 204 leads to
 a load before the next save; `flush` beside a running save ends with both edits stored
-in either arrival order; typing 30 note changes during one slow save causes one more
+in either arrival order (page alive); two `flush` calls on a stale tab with a 409 keep
+the other device's ticks, and every PUT in every test carries the header; typing 30 note changes during one slow save causes one more
 save, not 30.
 
 ## Done when

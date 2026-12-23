@@ -53,4 +53,4 @@ that, their expectations stay as they are.
 
 - `npm run build` and `npm test` pass; `npx prettier --check` passes on the
   files you touched.
-- `grep -n "update(prev" src/components/games` finds nothing.
+- `grep -rn "update(prev" src/components/games` finds nothing.

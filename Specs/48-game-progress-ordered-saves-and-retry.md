@@ -25,8 +25,15 @@ one, and a failed save is never sent again unless you change something else.
   visible.
 - `flush()` (page hidden) sends unsaved state at once with `keepalive`. This is the
   one case that may run beside a save in flight: iOS can kill the page a moment
-  later, and the newest state must leave the phone. If both succeed, the page is
-  clean.
+  later, and the newest state must leave the phone.
+- `flush()` sends nothing when the newest state is already in a request in flight,
+  normal or flush. `pagehide` and `visibilitychange` usually fire together, so the
+  second call must be silent.
+- When a flush ran beside another save, the older one can land last. So the state
+  stays unsaved until both have ended; if the page is still alive, send the newest
+  state once more. Only that reply makes the page clean.
+- A load or save without an answer after 15 s is aborted and counts as a network
+  error. Otherwise one hung request would block every later save.
 - Browsers refuse a `keepalive` request when the bodies in flight add up to more
   than 64 KB. When the body is over 60,000 bytes (UTF-8, not characters), send it
   without `keepalive`: it may not finish, but with `keepalive` it never starts. The
@@ -46,7 +53,9 @@ changes with 2 s replies, and the last PUT has all five; 500, 500, 204 gives sen
 at the stated delays, then none; 400 is not retried on a timer but the next change
 sends; 401, then a key, sends the unsaved tick; `retryNow` with nothing unsaved
 sends nothing; `retryNow` cancels the waiting timer; `flush` during a slow save
-sends the newest state with `keepalive`.
+sends the newest state with `keepalive`; `flush` twice sends once; `flush` beside a
+slow save that lands last ends with the newest state on the server; a save that never
+answers is aborted at 15 s and retried.
 
 ## Done when
 

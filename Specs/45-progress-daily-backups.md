@@ -34,8 +34,10 @@ client bug that sends an empty state erases every tick, note and custom item.
   - It never throws. A failure is logged with
     `console.error("Progress backup failed:", error)`, with no record content.
 - Both functions, after auth and all body checks and just before `setJSON`:
-  read the stored record, call `backupBeforeSave`, then save as today. If that
-  extra read throws, log it and still save. The user's save must not depend on
+  read the stored record, call `backupBeforeSave`, then save as today. Open the main
+  store once, before the extra read and outside its `try`: if opening fails, answer
+  500 as today (an existing test pins this). If the extra read throws, log it and
+  still save. The user's save must not depend on
   the backup.
 
 ## Out

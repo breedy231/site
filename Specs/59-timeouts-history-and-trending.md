@@ -35,7 +35,7 @@ In `lib/history.test.js` and `lib/trending.test.js` (test the handler). `vi.useF
 `new DOMException("x", "TimeoutError")`. The `fetch` stub must reject when its signal aborts. Rows: a hanging
 poster gives 200 with `image: null` for that item and the other posters intact; a hanging Trakt call gives 504
 and the fixed message; one hanging trending day gives 200; three hanging days give the existing 503; the
-refresh call is made without a signal.
+refresh call is made without a signal (put this row in `lib/trakt-tokens.test.js`; `history.test.js` mocks that module).
 
 ## Done when
 

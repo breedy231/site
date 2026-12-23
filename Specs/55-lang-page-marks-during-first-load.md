@@ -20,7 +20,8 @@ the whole record and erases everything saved on the server.
   were any changes. Then forget the list.
 - The first GET fails (network, or not 2xx): keep the marks on screen and on the phone.
   When a mark is made, the 500 ms wait ends in a new GET first, then the POST as above.
-  Never two GETs at once.
+  Never two GETs at once. When the GET fails and changes are remembered, also try it
+  once more after 5 s, and again each time the page becomes visible.
 - `flush()` before a successful GET sends nothing. A lost last tap is better than an
   erased record.
 - A server answer that is not an object with an object `checked` counts as a failed GET.
@@ -31,14 +32,15 @@ an EARLIER visit are still replaced by the server copy. That is the open questio
 
 ## Out
 
-Merging two devices after the first load, retry timers, the server, any text.
+Merging two devices after the first load, other retry timers, the server, any text.
 
 ## Tests
 
 Faults 2 and 3 become plain `it`. Add: an un-mark during the load wins over the server's
 mark; clear, then one mark, during the load leaves only that mark; a date change during the
 load is kept; GET fails, then a mark causes GET then POST with both server and new marks; GET
-fails again: no POST; `flush` during the first load sends nothing; no changes during the load
+fails again: no POST; a mark made during a first GET that then fails is sent after the 5 s retry
+succeeds; `flush` during the first load sends nothing; no changes during the load
 means no POST.
 
 ## Done when

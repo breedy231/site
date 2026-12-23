@@ -16,7 +16,10 @@ lock the phone waits out its 500 ms in a page that is already frozen. The page h
 - New `flush()`: if a save is waiting or marks were made since the running POST
   started, send the newest state now with `keepalive: true` and cancel the timer.
   Nothing unsent: send nothing. It may run beside a POST in flight, because the page
-  can be killed a moment later.
+  can be killed a moment later. This server has no version check, so when a flush ran
+  beside another POST the older one can land last: when both have ended and the page is
+  still alive, send the newest state once more.
+- A POST or GET without an answer after 15 s is aborted and counts as failed.
 - The page calls `flush()` on `pagehide`, and on `visibilitychange` when the page
   becomes hidden. Both usually fire together; the second call must send nothing.
 - A failed POST does what it does today: nothing is shown and nothing is retried; the
@@ -32,7 +35,8 @@ The first load (55), a 401 answer (56), the server, any text.
 Fault 1 becomes a plain `it`. Add: five marks during one slow POST give one more POST
 with all of them; `flush` inside the 500 ms sends once with `keepalive`, and the timer
 does not send again; `flush` twice sends once; `flush` with nothing new sends nothing;
-`flush` during a slow POST sends the newer state; after a failed POST the next mark sends
+`flush` during a slow POST sends the newer state, and when the slow POST lands last
+the server still ends with the newest; after a failed POST the next mark sends
 both marks.
 
 ## Done when

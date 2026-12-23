@@ -28,7 +28,10 @@ The same three on `progress.js` with `?plan=`.
   1. Read the copy. Missing: 404, nothing written.
   2. Save the current record as `<today>-before-restore-<ms>`. Unlike a daily
      backup, a failure here stops the restore: 500
-     `{ error: "Failed to restore" }`, main record untouched.
+     `{ error: "Failed to restore" }`, main record untouched. A failed read of the
+     current record is the same 500. Nothing stored now: skip this copy. Write with
+     `onlyIfNew`; if `modified` is false (two restores in one millisecond), add 1 to
+     the ms and try again.
   3. Pass the copy through the function's own `sanitize` and save it. For a game,
      stamp a new `updatedAt` (spec 50 needs this to notice the change).
 - The restore branch does not read a request body.
