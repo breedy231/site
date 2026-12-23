@@ -349,6 +349,32 @@ describe("handler", () => {
     expect(data.size).toBe(0)
   })
 
+  it.each([
+    ["the right key, 400", "secret", 400, { error: "Bad request" }],
+    ["a wrong key, 401", "nope", 401, { error: "Unauthorized" }],
+  ])(
+    "with a body stream that fails and %s",
+    async (_name, key, status, expected) => {
+      const res = await handler(
+        new Request(URL_, {
+          method: "POST",
+          headers: { "X-Tracker-Key": key },
+          body: new ReadableStream({
+            start(controller) {
+              controller.error(new Error("boom"))
+            },
+          }),
+          duplex: "half",
+        }),
+      )
+      expect(res.status).toBe(status)
+      expect(await res.json()).toEqual(expected)
+      expect(store.set).not.toHaveBeenCalled()
+      expect(store.setJSON).not.toHaveBeenCalled()
+      expect(data.size).toBe(0)
+    },
+  )
+
   it("answers 405 for other methods and 500 when the store fails", async () => {
     expect(
       (await handler(new Request(URL_, { method: "DELETE" }))).status,
