@@ -34,3 +34,17 @@ Option 3 for ticks (losing a tick is worse than a stray one), with the Reset
 button sending an explicit "cleared at" time so it still works. If that is too
 much, option 2. Either way the change is in the page script, which has no
 test harness, so the logic should first move into a small tested helper.
+
+## Update 2026-12-23
+
+I ran the page script with a fake server and it does what is described above: a
+mark whose send failed is gone after the next load. The same happens when the
+login has expired: the server answers 401, the page shows nothing, and the mark
+is gone after the reload.
+
+Specs 53 to 56 put the save code in a tested block and fix the losses that need
+no decision (saves out of order, marks made while the page loads, an expired
+login on an open page). They keep today's rule for marks left from an earlier
+visit, so all three options stay open. The game tracker has the same question
+for changes that could not be sent before the page was closed; one answer can
+cover both.
