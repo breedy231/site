@@ -19,3 +19,38 @@ spec can be.
   title stay visible. Do not hide them in `isValidDeck`: hiding is silent, and
   the next save would delete them from the phone for good. Spec 28's crash
   guard is the whole fix.
+
+## Projects in the queue (2026-12-23)
+
+Work in number order. Each step leaves the site working, so a night can stop
+after any of them.
+
+### A. Saved game progress cannot be lost (45 to 52)
+
+Why: the tracker sends its whole state on every change. A slow save, a failed
+save, or a tab left open on another device can erase ticks, and there is no
+second copy.
+
+1. 45, 46: keep a daily copy on the server (games and Spanish plan), and a way
+   to restore one. First, so there is a way back if a later step goes wrong.
+2. 47: move load and save into a tested module, no behaviour change.
+3. 48: one save at a time, retry a failed one.
+4. 49, 50, 51: name each change, let the server refuse a save based on an old
+   copy, then put the page's changes on top of the newer record.
+5. 52: refresh a tab you come back to, retry a failed first load.
+
+### B. Spanish tracker saves (53 to 56)
+
+Why: used daily, no tests, and it loses marks even when online.
+
+1. 53: put the save code in a tested block, no behaviour change.
+2. 54: saves in order, send before the page goes away.
+3. 55: marks made while the page loads.
+4. 56: login expired while the page is open.
+
+What to do with marks left from an earlier offline visit is still open
+(`draft-lang-offline-marks.md`). No spec here decides it.
+
+### Single specs (57 to 61)
+
+No order needed, except that 57 goes after 49 (same handlers).
