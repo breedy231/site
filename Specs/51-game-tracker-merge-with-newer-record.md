@@ -38,6 +38,9 @@ since.
     before it learns the new version, and with the old version this save would be
     refused. If it lands first, the running save gets a 409 and changes nothing. If it
     lands second, it contains the first. Afterwards the version is unknown (204).
+    Known gap, state it in a comment: if another device saved while this one was
+    being hidden with a save in flight, this last save covers that change. The daily
+    copy (spec 45) is the way back.
 - For the same item changed on both sides, this page's change wins. No question is
   asked and no text is added.
 

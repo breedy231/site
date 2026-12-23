@@ -27,6 +27,10 @@ one, and a failed save is never sent again unless you change something else.
   one case that may run beside a save in flight: iOS can kill the page a moment
   later, and the newest state must leave the phone. If both succeed, the page is
   clean.
+- Browsers refuse a `keepalive` request when the bodies in flight add up to more
+  than 64 KB. When the body is over 60,000 bytes (UTF-8, not characters), send it
+  without `keepalive`: it may not finish, but with `keepalive` it never starts. The
+  state stays unsaved until a reply arrives, so coming back to the page sends it again.
 - Status is `saving` while a save runs and `error` with the message until a save
   works. A later success clears the message. `stop()` cancels the retry timer.
 
