@@ -27,8 +27,8 @@ the whole record and erases everything saved on the server.
 - A server answer that is not an object with an object `checked` counts as a failed GET.
 
 This is only about changes made on this page since it opened. Marks left on the phone from
-an EARLIER visit are still replaced by the server copy. That is the open question in
-`draft-lang-offline-marks.md`, and its pinned test must pass unchanged.
+an EARLIER visit are still replaced by the server copy. A later step
+(`56-lang-page-unsent-marks-survive.md`) changes that, and its pinned test must pass unchanged.
 
 ## Out
 

@@ -46,10 +46,13 @@ Why: used daily, no tests, and it loses marks even when online.
 1. 53: put the save code in a tested block, no behaviour change.
 2. 54: saves in order, send before the page goes away.
 3. 55: marks made while the page loads.
-4. 56: login expired while the page is open.
+4. 56 `lang-page-expired-login`: login expired while the page is open.
+5. 56 `lang-page-unsent-marks-survive`: marks that could not be sent are kept on
+   the phone and put on top of the server copy later.
 
-What to do with marks left from an earlier offline visit is still open
-(`draft-lang-offline-marks.md`). No spec here decides it.
+Decided 2026-12-23: the phone's unsent changes win over the server copy, item by
+item. The game tracker has the same question (changes that could not be sent
+before the page closed); that one is still open.
 
 ### Single specs (57 to 61)
 
