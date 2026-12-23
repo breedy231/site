@@ -7,6 +7,7 @@ import { useWakeLock } from "../../hooks/useWakeLock"
 import { useFullscreen } from "../../hooks/useFullscreen"
 import { sounds } from "./sounds"
 import { recordSeenWords } from "./trendingSeen"
+import { bestUpdate, initialState, reducer, roundScore } from "./roundLogic"
 import CategoryPicker from "./CategoryPicker"
 import PlayScreen from "./PlayScreen"
 import ResultsScreen from "./ResultsScreen"
@@ -26,80 +27,6 @@ function shuffle(words) {
     ;[arr[i], arr[j]] = [arr[j], arr[i]]
   }
   return arr
-}
-
-const initialState = {
-  phase: "category", // category | ready | countdown | playing | finished
-  deck: null,
-  remaining: [],
-  currentWord: "",
-  results: [],
-  paused: false,
-  pauseReason: null, // "user" | "rotate"
-}
-
-function reducer(state, action) {
-  switch (action.type) {
-    case "SELECT_DECK":
-      return { ...initialState, phase: "ready", deck: action.deck }
-    case "BACK":
-      return initialState
-    case "START_COUNTDOWN":
-      // action.words is pre-shuffled at the dispatch site (reducers stay pure)
-      return {
-        ...state,
-        phase: "countdown",
-        currentWord: action.words[0],
-        remaining: action.words.slice(1),
-        results: [],
-        paused: false,
-        pauseReason: null,
-      }
-    case "COUNTDOWN_DONE":
-      return state.phase === "countdown"
-        ? { ...state, phase: "playing" }
-        : state
-    case "MARK": {
-      if (state.phase !== "playing" || state.paused) return state
-      // record the current card before checking exhaustion, so the last
-      // card of a deck is always scored
-      const results = [
-        ...state.results,
-        { word: state.currentWord, correct: action.correct },
-      ]
-      if (state.remaining.length === 0) {
-        return { ...state, results, currentWord: "", phase: "finished" }
-      }
-      return {
-        ...state,
-        results,
-        currentWord: state.remaining[0],
-        remaining: state.remaining.slice(1),
-      }
-    }
-    case "PAUSE":
-      return state.phase === "playing" && !state.paused
-        ? { ...state, paused: true, pauseReason: action.reason || "user" }
-        : state
-    case "RESUME":
-      return { ...state, paused: false, pauseReason: null }
-    case "TIME_UP":
-      return state.phase === "playing"
-        ? { ...state, phase: "finished", paused: false, pauseReason: null }
-        : state
-    case "PLAY_AGAIN":
-      return {
-        ...state,
-        phase: "ready",
-        remaining: [],
-        currentWord: "",
-        results: [],
-        paused: false,
-        pauseReason: null,
-      }
-    default:
-      return state
-  }
 }
 
 const HeadsUpGame = () => {
@@ -270,8 +197,7 @@ const HeadsUpGame = () => {
       recordSeenWords(seenWords)
     }
 
-    const correct = finishedResults.filter(r => r.correct).length
-    const score = correct - (finishedResults.length - correct)
+    const score = roundScore(finishedResults)
     let previous = null
     try {
       const stored = localStorage.getItem("headsupBest:" + finishedDeck.id)
@@ -280,16 +206,16 @@ const HeadsUpGame = () => {
     } catch {
       previous = null
     }
-    const beat = previous == null || score > previous
-    if (beat) {
+    const { best, isNewBest: newBest, shouldSave } = bestUpdate(previous, score)
+    if (shouldSave) {
       try {
         localStorage.setItem("headsupBest:" + finishedDeck.id, String(score))
       } catch {
         // storage unavailable — best just isn't persisted
       }
     }
-    setBestScore(beat ? score : previous)
-    setIsNewBest(previous != null && score > previous)
+    setBestScore(best)
+    setIsNewBest(newBest)
   }, [phase])
 
   // 3-2-1-GO countdown; calibrates the tilt neutral at "GO".

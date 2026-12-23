@@ -4,7 +4,12 @@ import {
   readTrackerKey,
   saveTrackerKey,
 } from "./trackerKey"
-import { exchangeErrorMessage, readCallback } from "./traktOAuth"
+import {
+  EXCHANGE_FAILED,
+  exchangeErrorMessage,
+  exchangeSucceeded,
+  readCallback,
+} from "./traktOAuth"
 
 const NOT_STARTED_HERE =
   "This sign-in link wasn't started from this browser. Start again from /now?admin."
@@ -64,11 +69,14 @@ const OAuthCallback = () => {
       }
 
       if (response.status === 502 && data?.retry) {
-        setRetry({ message: data.error, needsKey: false })
+        setRetry({ message: exchangeErrorMessage(data), needsKey: false })
         return
       }
       if (!response.ok) {
         throw new Error(exchangeErrorMessage(data))
+      }
+      if (!exchangeSucceeded(data)) {
+        throw new Error(EXCHANGE_FAILED)
       }
 
       // Only a local dev server sends the tokens back.

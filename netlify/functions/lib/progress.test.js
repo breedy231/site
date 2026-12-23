@@ -148,6 +148,89 @@ describe("progress.js POST sanitize", () => {
   })
 })
 
+describe("progress.js POST start date validation", () => {
+  const post = body =>
+    handler(
+      req("https://x/api/progress?plan=spanish", { method: "POST", body }),
+    )
+
+  it.each(["garbage", "2026-02-31", "2026-13-01", "2026-1-5", 5])(
+    "saves the plan default start for a bad start (%j)",
+    async start => {
+      const res = await post({ checked: { a: 1 }, start })
+      expect(res.status).toBe(204)
+      expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+        checked: { a: 1 },
+        start: "2026-11-02",
+      })
+    },
+  )
+
+  it.each(["2026-11-09", "2028-02-29"])(
+    "keeps a real calendar date (%s)",
+    async start => {
+      await post({ checked: {}, start })
+      expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+        checked: {},
+        start,
+      })
+    },
+  )
+
+  it("refuses a leap day in a non-leap year", async () => {
+    await post({ checked: {}, start: "2027-02-29" })
+    expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+      checked: {},
+      start: "2026-11-02",
+    })
+  })
+})
+
+describe("progress.js POST checked validation", () => {
+  const post = body =>
+    handler(
+      req("https://x/api/progress?plan=spanish", { method: "POST", body }),
+    )
+
+  it("saves {} when checked is an array", async () => {
+    const res = await post({ checked: ["a", "b"], start: "2026-11-09" })
+    expect(res.status).toBe(204)
+    expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+      checked: {},
+      start: "2026-11-09",
+    })
+  })
+
+  it.each([null, "abc", 5, true])(
+    "saves {} when checked is not an object (%j)",
+    async checked => {
+      await post({ checked })
+      expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+        checked: {},
+        start: "2026-11-02",
+      })
+    },
+  )
+
+  it("keeps an object's keys whatever their name and drops falsy values", async () => {
+    await post({
+      checked: {
+        "w1a-d0": 1,
+        "weird key!": true,
+        0: "yes",
+        off: 0,
+        no: false,
+        none: null,
+        empty: "",
+      },
+    })
+    expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+      checked: { "w1a-d0": 1, "weird key!": 1, 0: 1 },
+      start: "2026-11-02",
+    })
+  })
+})
+
 describe("progress.js method handling", () => {
   it("405s on unsupported methods", async () => {
     const res = await handler(

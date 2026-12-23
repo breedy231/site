@@ -195,6 +195,34 @@ describe("refreshTokens", () => {
     expect(store.setJSON).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ["an empty object", {}],
+    ["null", "null"],
+    ["no refresh token", { access_token: "a" }],
+    ["no access token", { refresh_token: "r" }],
+    ["an empty access token", { access_token: "", refresh_token: "r" }],
+    ["an empty refresh token", { access_token: "a", refresh_token: "" }],
+    ["non-string tokens", { access_token: 1, refresh_token: 2 }],
+    ["an error payload", { error: "invalid_grant", access_token: "leak-me" }],
+  ])("rejects a 200 reply with %s and writes nothing", async (_name, body) => {
+    fetchMock.mockResolvedValue(trakt(body))
+    const err = await refreshTokens("old").catch(e => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toBe("Token refresh failed: reply had no tokens")
+    expect(store.setJSON).not.toHaveBeenCalled()
+    expect(getStore).not.toHaveBeenCalled()
+  })
+
+  it("rejects a 200 reply that is not JSON without quoting it", async () => {
+    fetchMock.mockResolvedValue(trakt("<html>access_token secret-body</html>"))
+    const err = await refreshTokens("old").catch(e => e)
+    expect(err).toBeInstanceOf(Error)
+    expect(err.message).toBe("Token refresh failed: reply had no tokens")
+    expect(err.message).not.toContain("secret-body")
+    expect(store.setJSON).not.toHaveBeenCalled()
+    expect(getStore).not.toHaveBeenCalled()
+  })
+
   describe("saving the rotated pair", () => {
     const NEW_ACCESS = "NEW-ACCESS-secret-111"
     const NEW_REFRESH = "NEW-REFRESH-secret-222"

@@ -1,10 +1,8 @@
 - src/layouts/BaseLayout.astro nav: check at 390px and 320px, light and dark, in the morning (night agent could not look).
 - netlify/functions/progress.js POST: a JSON body of null/[]/5 passes sanitize and overwrites saved checks with defaults; reject non-objects with 400 like game-progress.js:118 (out of scope of spec 26)
-- netlify/functions/game-progress.js:107, listening.js:43, reading-soundtrack.js:43: await req.text() is outside any try; a body-stream failure still gives Netlify's plain-text 500
 - src/components/headsup/customDecks.js:51 `createCustomDeck` id is `custom-<Date.now()>`; two saves in the same millisecond share an id (delete would remove both).
 - src/components/OAuthCallback.jsx:66 `data.retry` throws a TypeError when a 502 body is JSON `null` (caught, but shows "Authentication failed" without the server text); use `data?.retry`.
 - src/components/OAuthCallback.jsx:152 error card has no `role="alert"` (the retry message at :178 does).
 - src/components/games/useSteam.js:29 `formatPlaytimeLine` prints "last played Invalid Date" for a truthy non-numeric `lastPlayed` (e.g. a string); steam.js only sends number|null so it is latent, not live.
-- src/components/OAuthCallback.jsx:84 a 200 reply with a `null` JSON body shows "Authentication successful! Tokens have been saved automatically" without checking the body is an object.
-- src/components/OAuthCallback.jsx:67 a 502 with `retry: true` but no string `error` sets an empty retry message; could use `exchangeErrorMessage(data)`.
 - src/components/OAuthCallback.jsx:149 the Authentication Error card (and the other cards) have no `dark:` classes.
+- netlify/functions/lib/trakt-tokens.js:72 non-OK refresh answer puts Trakt's reply text in the thrown message, and history.js:164 logs it (spec 41 rule: never log the body)

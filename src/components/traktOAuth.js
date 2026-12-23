@@ -66,3 +66,17 @@ export function exchangeErrorMessage(data) {
   }
   return EXCHANGE_FAILED
 }
+
+/**
+ * Did the code exchange work? trakt-token.js answers success with
+ * `{ ok: true }` (development adds the tokens). A 200 with any other body
+ * is not a success.
+ */
+export function exchangeSucceeded(data) {
+  return (
+    data !== null &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    data.ok === true
+  )
+}
