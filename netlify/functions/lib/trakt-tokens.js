@@ -72,7 +72,26 @@ export async function refreshTokens(currentRefreshToken) {
     throw new Error(`Token refresh failed (${response.status}): ${error}`)
   }
 
-  const data = await response.json()
+  // A 200 that is not a usable token pair must not reach the store: it would
+  // replace the saved good pair. Never put the reply body in the error, and
+  // do not let a JSON parse error through (its message can quote the body).
+  const noTokens = () => new Error("Token refresh failed: reply had no tokens")
+  let data
+  try {
+    data = await response.json()
+  } catch {
+    throw noTokens()
+  }
+  const isToken = value => typeof value === "string" && value.length > 0
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !isToken(data.access_token) ||
+    !isToken(data.refresh_token)
+  ) {
+    throw noTokens()
+  }
+
   const tokens = {
     access_token: data.access_token,
     refresh_token: data.refresh_token,
