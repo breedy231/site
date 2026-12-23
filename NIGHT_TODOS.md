@@ -5,3 +5,4 @@
 - src/components/OAuthCallback.jsx:152 error card has no `role="alert"` (the retry message at :178 does).
 - src/components/games/useSteam.js:29 `formatPlaytimeLine` prints "last played Invalid Date" for a truthy non-numeric `lastPlayed` (e.g. a string); steam.js only sends number|null so it is latent, not live.
 - src/components/OAuthCallback.jsx:149 the Authentication Error card (and the other cards) have no `dark:` classes.
+- netlify/functions/lib/trakt-tokens.js:72 non-OK refresh answer puts Trakt's reply text in the thrown message, and history.js:164 logs it (spec 41 rule: never log the body)
