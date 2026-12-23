@@ -4,6 +4,7 @@ import {
   STATE_STORAGE,
   beginLogin,
   exchangeErrorMessage,
+  exchangeSucceeded,
   readCallback,
 } from "./traktOAuth"
 
@@ -158,6 +159,40 @@ describe("exchangeErrorMessage", () => {
     expect(EXCHANGE_FAILED).toBe("Failed to exchange code for token")
     for (const data of [null, undefined, "oops", 42, {}, []]) {
       expect(exchangeErrorMessage(data)).toBe(EXCHANGE_FAILED)
+    }
+  })
+
+  it("gives the generic text for a retry reply without a usable error", () => {
+    expect(exchangeErrorMessage({ retry: true })).toBe(EXCHANGE_FAILED)
+    expect(exchangeErrorMessage({ retry: true, error: "" })).toBe(
+      EXCHANGE_FAILED,
+    )
+    expect(exchangeErrorMessage({ retry: true, error: "Trakt is slow" })).toBe(
+      "Trakt is slow",
+    )
+  })
+})
+
+describe("exchangeSucceeded", () => {
+  it("is true only for an object with ok: true", () => {
+    expect(exchangeSucceeded({ ok: true })).toBe(true)
+    expect(
+      exchangeSucceeded({ ok: true, saved: false, access_token: "x" }),
+    ).toBe(true)
+  })
+
+  it("is false for anything else", () => {
+    for (const data of [
+      null,
+      undefined,
+      "ok",
+      42,
+      [],
+      {},
+      { ok: false },
+      { ok: "true" },
+    ]) {
+      expect(exchangeSucceeded(data)).toBe(false)
     }
   })
 })
