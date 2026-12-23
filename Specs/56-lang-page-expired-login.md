@@ -21,7 +21,7 @@ has nothing, no password box appears, and after a reload and login the mark is g
 - Other failed answers (500, 413) stay as they are. No new text; the password box is the existing
   one.
 - Closing the page without logging in still loses the mark on the next visit. That belongs to
-  `draft-lang-offline-marks.md`.
+  `56-lang-page-unsent-marks-survive.md`.
 
 ## Out
 

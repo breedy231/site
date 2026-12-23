@@ -24,7 +24,7 @@ lock the phone waits out its 500 ms in a page that is already frozen. The page h
   becomes hidden. Both usually fire together; the second call must send nothing.
 - A failed POST does what it does today: nothing is shown and nothing is retried; the
   next mark sends the whole state. Keeping marks for a later visit is the open question
-  in `draft-lang-offline-marks.md`. Do not add a stored "unsent" flag.
+  in `56-lang-page-unsent-marks-survive.md`. Do not add a stored "unsent" flag.
 
 ## Out
 

@@ -38,8 +38,8 @@ Pin what happens today:
 - three marks inside 500 ms send one POST with all three; un-marking removes the key.
 - a failed GET keeps the phone copy.
 - "today, see draft-lang-offline-marks": a mark whose POST failed is gone after a new
-  `start()` that reads the server. This one is a plain `it`. It is waiting for a
-  decision by Brendan; do not change the rule in this project.
+  `start()` that reads the server. This one is a plain `it`. The last
+  step (`56-lang-page-unsent-marks-survive.md`) changes the rule; do not change it before that.
 
 Known faults as `it.fails`, with the behaviour we want. I ran each on the current
 page script:
