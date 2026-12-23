@@ -5,11 +5,15 @@
 //   GET  /api/progress[?plan=<slug>] -> { checked, start }   (default if nothing stored yet)
 //   POST /api/progress[?plan=<slug>]  { checked, start }      -> 204
 //
+// On POST, `start` must be a real YYYY-MM-DD date (else the plan default is
+// saved) and `checked` must be an object (else {} is saved).
+//
 // No `plan` param keeps the original behavior (key "progress", honeymoon
 // default start) so the archived honeymoon page needs no changes.
 
 import { getStore } from "@netlify/blobs"
 import { isAuthed } from "./lib/auth-cookie.js"
+import { isRealDate } from "./lib/real-date.js"
 
 const STORE_NAME = "lang-plan"
 const MAX_BODY_BYTES = 64 * 1024
@@ -31,8 +35,12 @@ const json = (body, status) =>
 function sanitize(input, defaultStart) {
   const out = { checked: {}, start: defaultStart }
   if (input && typeof input === "object") {
-    if (typeof input.start === "string") out.start = input.start
-    if (input.checked && typeof input.checked === "object") {
+    if (isRealDate(input.start)) out.start = input.start
+    if (
+      input.checked &&
+      typeof input.checked === "object" &&
+      !Array.isArray(input.checked)
+    ) {
       for (const [id, v] of Object.entries(input.checked)) {
         if (v) out.checked[id] = 1
       }
