@@ -31,13 +31,6 @@ import StatFields from "./StatFields"
 // pick their dark-mode colors regardless of the site's light/dark setting.
 const DARK_THEMES = new Set(["visor", "erdtree"])
 
-const toggleFlag = (map, id) => {
-  const next = { ...map }
-  if (next[id]) delete next[id]
-  else next[id] = true
-  return next
-}
-
 const sameFocus = (a, b) => a && b && a.type === b.type && a.id === b.id
 
 // notesHtml is rendered at build time from the YAML `notes` (trusted repo content).
@@ -134,33 +127,21 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
     setFocus(prev => (sameFocus(prev, target) ? null : target))
 
   const onToggleDone = id =>
-    update(prev => ({ ...prev, done: toggleFlag(prev.done, id) }))
+    update({ type: "done", id, value: !state.done[id] })
   // Completing the objective also clears its pin so the route moves on.
-  const onComplete = id =>
-    update(prev => ({
-      ...prev,
-      done: { ...prev.done, [id]: true },
-      pin: prev.pin === id ? null : prev.pin,
-    }))
+  const onComplete = id => update({ type: "complete", id })
   const onTogglePin = id =>
-    update(prev => ({ ...prev, pin: prev.pin === id ? null : id }))
-  const onNoteChange = (id, value) =>
-    update(prev => ({ ...prev, notes: { ...prev.notes, [id]: value } }))
+    update({ type: "pin", id: state.pin === id ? null : id })
+  const onNoteChange = (id, value) => update({ type: "note", id, value })
   const onToggleClosed = regionId =>
-    update(prev => ({ ...prev, closed: toggleFlag(prev.closed, regionId) }))
-  const onStatChange = (key, value) =>
-    update(prev => ({ ...prev, stats: { ...prev.stats, [key]: value } }))
+    update({ type: "closed", id: regionId, value: !state.closed[regionId] })
+  const onStatChange = (key, value) => update({ type: "stat", key, value })
   const onAddCustom = (regionId, name) =>
-    update(prev => ({
-      ...prev,
-      custom: {
-        ...prev.custom,
-        [regionId]: [
-          ...(prev.custom[regionId] || []),
-          { id: `c${Date.now()}`, kind: "area", name },
-        ],
-      },
-    }))
+    update({
+      type: "addCustom",
+      regionId,
+      item: { id: `c${Date.now()}`, kind: "area", name },
+    })
 
   const saveKey = e => {
     e.preventDefault()

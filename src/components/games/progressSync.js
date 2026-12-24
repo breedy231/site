@@ -1,6 +1,8 @@
 // Load and save logic for the game tracker, kept out of the React hook so it
 // can be tested without a DOM. `useProgress.js` wires it to React state.
 
+import { applyEdit } from "./progressEdits"
+
 const SAVE_DEBOUNCE_MS = 300
 // Waits after a failed save that may work later (network, 5xx, 429): the
 // last one repeats for as long as the page is open.
@@ -222,9 +224,10 @@ export function createProgressSync({
       })
   }
 
-  const update = fn => {
+  // `edit` is described in progressEdits.js. The whole state is still sent.
+  const update = edit => {
     if (!getKey() || !loaded) return
-    state = fn(state)
+    state = applyEdit(state, edit)
     version++
     lastChangeAt = Date.now()
     retryCount = 0

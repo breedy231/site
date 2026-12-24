@@ -86,7 +86,7 @@ function setup(server, { key = "secret" } = {}) {
 }
 
 const lastStatus = events => events.statuses[events.statuses.length - 1]
-const tick = id => prev => ({ ...prev, done: { ...prev.done, [id]: true } })
+const tick = id => ({ type: "done", id, value: true })
 const doneIds = record => Object.keys(record.done ?? {}).sort()
 
 describe("normalize", () => {
@@ -258,15 +258,12 @@ describe("update", () => {
     expect(server.puts[0].init.headers["Content-Type"]).toBe("application/json")
   })
 
-  it("passes the current state to the update function", async () => {
+  it("puts the edit on the current state", async () => {
     const server = makeServer({ done: { margit: true } })
     const { sync } = setup(server)
     await sync.load()
-    const fn = vi.fn(tick("godrick"))
-    sync.update(fn)
-    expect(fn).toHaveBeenCalledWith(
-      expect.objectContaining({ done: { margit: true } }),
-    )
+    sync.update(tick("godrick"))
+    expect(sync.getState().done).toEqual({ margit: true, godrick: true })
   })
 })
 
@@ -832,11 +829,11 @@ describe("ordered saves and retry", () => {
       const server = makeServer({})
       const { sync } = await loaded(server)
       // 31,000 two-byte characters: under 60,000 characters, over 60,000 bytes
-      sync.update(prev => ({ ...prev, notes: { a: "é".repeat(31000) } }))
+      sync.update({ type: "note", id: "a", value: "é".repeat(31000) })
       await sync.flush()
       expect(server.puts[0].init.keepalive).toBe(false)
       // a later, smaller state goes out with keepalive again
-      sync.update(prev => ({ ...prev, notes: { a: "e".repeat(55000) } }))
+      sync.update({ type: "note", id: "a", value: "e".repeat(55000) })
       await sync.flush()
       expect(server.puts[1].init.keepalive).toBe(true)
     })
@@ -844,7 +841,7 @@ describe("ordered saves and retry", () => {
     it("an over-size flush that gets no reply is sent again when the page is back", async () => {
       const server = makeServer({}, { failures: ["network"] })
       const { sync } = await loaded(server)
-      sync.update(prev => ({ ...prev, notes: { a: "x".repeat(70000) } }))
+      sync.update({ type: "note", id: "a", value: "x".repeat(70000) })
       await sync.flush()
       expect(server.puts[0].init.keepalive).toBe(false)
       await sync.retryNow()
