@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const store = {
   get: vi.fn(),
+  getWithMetadata: vi.fn(),
   setJSON: vi.fn(),
 }
 
@@ -68,6 +69,7 @@ async function saved(body) {
 
 beforeEach(() => {
   store.get.mockReset()
+  store.getWithMetadata.mockReset()
   store.setJSON.mockReset()
   backupStore.get.mockReset()
   backupStore.setJSON.mockReset().mockResolvedValue({ modified: true })
@@ -1094,5 +1096,235 @@ describe("list and restore backups", () => {
       expect(back.notes).toEqual(A.notes)
       expect(back.updatedAt).toBe(new Date(NOW.getTime() + 5000).toISOString())
     })
+  })
+})
+
+describe("X-Base-Updated-At (refuse a save based on an old copy)", () => {
+  const STAMP = "2026-12-20T09:00:00.000Z"
+  const NOW = new Date("2026-12-24T15:30:00.123Z")
+  const STORED = { done: { a: true }, notes: { a: "n" }, updatedAt: STAMP }
+
+  let errorSpy
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    errorSpy.mockRestore()
+  })
+
+  const withBase = (base, { method = "PUT", key = KEY, body = "{}" } = {}) => {
+    const headers = {}
+    if (key !== undefined) headers["x-tracker-key"] = key
+    if (base !== undefined) headers["x-base-updated-at"] = base
+    return handler(
+      new Request(`${URL_BASE}?game=elden-ring`, { method, headers, body }),
+    )
+  }
+  const stored = (data, etag = "etag-1") =>
+    store.getWithMetadata.mockResolvedValueOnce({ data, etag, metadata: {} })
+  const nothingStored = () => store.getWithMetadata.mockResolvedValueOnce(null)
+
+  const expectNoWrites = () => {
+    expect(store.setJSON).not.toHaveBeenCalled()
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
+  }
+
+  it.each(["PUT", "POST"])(
+    "a matching header saves on %s and answers 200 with the new stamp",
+    async method => {
+      stored(STORED)
+      const res = await withBase(STAMP, {
+        method,
+        body: JSON.stringify({ done: { b: true } }),
+      })
+      expect(res.status).toBe(200)
+      expect(res.headers.get("Cache-Control")).toBe("no-store")
+      expect(res.headers.get("Content-Type")).toBe("application/json")
+      const answer = await res.json()
+      expect(answer).toEqual({ updatedAt: NOW.toISOString() })
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+      const [key, record, options] = store.setJSON.mock.calls[0]
+      expect(key).toBe("elden-ring")
+      expect(record.updatedAt).toBe(answer.updatedAt)
+      expect(record.done).toEqual({ b: true })
+      expect(options).toEqual({ onlyIfMatch: "etag-1" })
+      expect(store.getWithMetadata).toHaveBeenCalledWith("elden-ring", {
+        type: "json",
+      })
+    },
+  )
+
+  it("backs up the record it read, without a second read, before saving", async () => {
+    stored(STORED)
+    const order = []
+    backupStore.setJSON.mockImplementation(async () => {
+      order.push("backup")
+      return { modified: true }
+    })
+    store.setJSON.mockImplementation(async () => {
+      order.push("save")
+      return { etag: "e2", modified: true }
+    })
+    const res = await withBase(STAMP)
+    expect(res.status).toBe(200)
+    expect(order).toEqual(["backup", "save"])
+    expect(backupStore.setJSON.mock.calls[0][1]).toEqual(STORED)
+    expect(store.get).not.toHaveBeenCalled()
+    expect(store.getWithMetadata).toHaveBeenCalledTimes(1)
+  })
+
+  it("still saves when the backup store rejects", async () => {
+    stored(STORED)
+    backupStore.setJSON.mockRejectedValue(new Error("backup down"))
+    const res = await withBase(STAMP)
+    expect(res.status).toBe(200)
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+  })
+
+  it("an old header answers 409 with the current record and writes nowhere", async () => {
+    stored(STORED)
+    const res = await withBase("2026-12-01T00:00:00.000Z")
+    expect(res.status).toBe(409)
+    expect(res.headers.get("Cache-Control")).toBe("no-store")
+    expect(await res.json()).toEqual({
+      error: "Progress changed on another device",
+      current: STORED,
+    })
+    expectNoWrites()
+  })
+
+  it.each(["PUT", "POST"])("an old header answers 409 on %s", async method => {
+    stored(STORED)
+    const res = await withBase("2026-12-01T00:00:00.000Z", { method })
+    expect(res.status).toBe(409)
+    expectNoWrites()
+  })
+
+  it("an empty header counts as a stale version: 409, nothing written", async () => {
+    stored(STORED)
+    const res = await withBase("")
+    expect(res.status).toBe(409)
+    expectNoWrites()
+  })
+
+  it("`none` with nothing stored saves with onlyIfNew", async () => {
+    nothingStored()
+    const res = await withBase("none")
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ updatedAt: NOW.toISOString() })
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+    expect(store.setJSON.mock.calls[0][2]).toEqual({ onlyIfNew: true })
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("a real stamp with nothing stored is 409 with {}", async () => {
+    nothingStored()
+    const res = await withBase(STAMP)
+    expect(res.status).toBe(409)
+    expect((await res.json()).current).toEqual({})
+    expectNoWrites()
+  })
+
+  it("`none` with an unstamped record saves, backing it up", async () => {
+    const old = { done: { a: true } }
+    stored(old)
+    const res = await withBase("none")
+    expect(res.status).toBe(200)
+    expect(store.setJSON.mock.calls[0][2]).toEqual({ onlyIfMatch: "etag-1" })
+    expect(backupStore.setJSON.mock.calls[0][1]).toEqual(old)
+  })
+
+  it("`none` with a stamped record is 409", async () => {
+    stored(STORED)
+    const res = await withBase("none")
+    expect(res.status).toBe(409)
+    expect((await res.json()).current).toEqual(STORED)
+    expectNoWrites()
+  })
+
+  it("a stored record without an etag is saved without a condition", async () => {
+    store.getWithMetadata.mockResolvedValueOnce({ data: STORED })
+    const res = await withBase(STAMP)
+    expect(res.status).toBe(200)
+    expect(store.setJSON.mock.calls[0][2]).toBeUndefined()
+  })
+
+  it("{ modified: false } reads again and answers 409 with the new record", async () => {
+    const theirs = { done: { z: true }, updatedAt: "2026-12-24T15:29:59.000Z" }
+    stored(STORED)
+    store.getWithMetadata.mockResolvedValueOnce({ data: theirs, etag: "e9" })
+    store.setJSON.mockResolvedValue({ modified: false })
+    const res = await withBase(STAMP)
+    expect(res.status).toBe(409)
+    expect(res.headers.get("Cache-Control")).toBe("no-store")
+    expect(await res.json()).toEqual({
+      error: "Progress changed on another device",
+      current: theirs,
+    })
+    expect(store.getWithMetadata).toHaveBeenCalledTimes(2)
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+  })
+
+  it("{ modified: false } on a first save answers 409 with {} if the re-read is empty", async () => {
+    nothingStored()
+    nothingStored()
+    store.setJSON.mockResolvedValue({ modified: false })
+    const res = await withBase("none")
+    expect(res.status).toBe(409)
+    expect((await res.json()).current).toEqual({})
+  })
+
+  it("a wrong key with the header is 401 and reads nothing", async () => {
+    const res = await withBase(STAMP, { key: "wrong" })
+    expect(res.status).toBe(401)
+    expect(getStore).not.toHaveBeenCalled()
+    expect(store.getWithMetadata).not.toHaveBeenCalled()
+    expect(store.get).not.toHaveBeenCalled()
+    expectNoWrites()
+  })
+
+  it("a bad body with the header is 400 and reads nothing", async () => {
+    const res = await withBase(STAMP, { body: "not json" })
+    expect(res.status).toBe(400)
+    expect(store.getWithMetadata).not.toHaveBeenCalled()
+    expectNoWrites()
+  })
+
+  it("a rejecting read is the 500 answer and writes nothing", async () => {
+    store.getWithMetadata.mockRejectedValue(new Error("blobs secret detail"))
+    const res = await withBase(STAMP)
+    expect(res.status).toBe(500)
+    const text = await res.text()
+    expect(JSON.parse(text)).toEqual({ error: "Failed to save progress" })
+    expect(text).not.toContain("blobs secret detail")
+    expectNoWrites()
+  })
+
+  it("a rejecting write is the 500 answer", async () => {
+    stored(STORED)
+    store.setJSON.mockRejectedValue(new Error("write failed"))
+    const res = await withBase(STAMP)
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ error: "Failed to save progress" })
+  })
+
+  it("a rejecting re-read after { modified: false } is the 500 answer", async () => {
+    stored(STORED)
+    store.setJSON.mockResolvedValue({ modified: false })
+    store.getWithMetadata.mockRejectedValueOnce(new Error("read failed"))
+    const res = await withBase(STAMP)
+    expect(res.status).toBe(500)
+  })
+
+  it("without the header it is the unconditional 204 and never uses getWithMetadata", async () => {
+    store.get.mockResolvedValue(STORED)
+    const res = await withBase(undefined)
+    expect(res.status).toBe(204)
+    expect(store.getWithMetadata).not.toHaveBeenCalled()
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+    expect(store.setJSON.mock.calls[0]).toHaveLength(2)
   })
 })
