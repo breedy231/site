@@ -65,16 +65,21 @@ export default function useProgress(slug) {
     return () => sync.stop()
   }, [sync])
 
-  // Flush a pending save when the page is hidden (phone lock, tab switch).
+  // Flush a pending save when the page is hidden (phone lock, tab switch);
+  // send unsaved state again when the page is visible or the network is back.
   useEffect(() => {
     const flush = () => sync.flush()
+    const retry = () => sync.retryNow()
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush()
+      else retry()
     }
     window.addEventListener("pagehide", flush)
+    window.addEventListener("online", retry)
     document.addEventListener("visibilitychange", onVisibility)
     return () => {
       window.removeEventListener("pagehide", flush)
+      window.removeEventListener("online", retry)
       document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [sync])

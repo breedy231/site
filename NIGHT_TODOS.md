@@ -2,3 +2,6 @@
 - src/components/games/useSteam.js:29 `formatPlaytimeLine` prints "last played Invalid Date" for a truthy non-numeric `lastPlayed` (e.g. a string); steam.js only sends number|null so it is latent, not live.
 - src/components/OAuthCallback.jsx:149 the Authentication Error card (and the other cards) have no `dark:` classes.
 - netlify/functions/lib/trakt-tokens.js:72 non-OK refresh answer puts Trakt's reply text in the thrown message, and history.js:164 logs it (spec 41 rule: never log the body)
+- src/components/games/GameTracker.jsx:333 and VisorHud.jsx:49: status `error` has no text or light, so the HUD says "editing" while saves fail; the error banner's `onClick={dismissError}` hides it while ticks stay unsaved and retrying (spec 48 allows no new texts or markup).
+- netlify/functions/game-progress.js:136 + src/components/games/progressSync.js: a client state over 64 KB before the server's trimming (notes 2000 chars etc.) gets 413 on every save; apply the server's caps before sending.
+- src/components/games/progressSync.js (keepalive): the 64 KB browser limit is a total across in-flight bodies; two flushes of ~60 KB each would make the second fail (recovers via retry).

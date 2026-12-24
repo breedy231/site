@@ -92,6 +92,11 @@
   Every save stamps a server-side `updatedAt` on the blob; `/now` uses it
   (`src/components/games/playing.js` + `pickPlayingGame`) for the "Playing" card: the game
   changed most recently, if within 30 days. Steam is not consulted there.
+- Saving (`progressSync.js`): one save in flight at a time; a failed save
+  (network, 5xx, 429, or no answer in 15 s) is retried after 5 s, 15 s, then
+  every 60 s; 400/413/401 are not retried on a timer. Page hide sends unsaved
+  state with `keepalive` (not over 60,000 bytes); `online` and the page
+  becoming visible call `retryNow()`.
 - "Next up" = pinned item, else the first undone `route` id, else the first
   undone item on the page.
 - **"I'm stuck, what next?" workflow:** GET the progress blob first. Then update
