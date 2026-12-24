@@ -1,7 +1,7 @@
 // Load and save logic for the game tracker, kept out of the React hook so it
 // can be tested without a DOM. `useProgress.js` wires it to React state.
 
-import { applyEdit } from "./progressEdits"
+import { addEdit, applyEdits } from "./progressEdits"
 
 const SAVE_DEBOUNCE_MS = 300
 // Waits after a failed save that may work later (network, 5xx, 429): the
@@ -11,6 +11,8 @@ const RETRY_DELAYS_MS = [5000, 15000, 60000]
 const REQUEST_TIMEOUT_MS = 15000
 // Browsers refuse `keepalive` when the bodies in flight add up to 64 KB.
 const KEEPALIVE_MAX_BYTES = 60000
+// This many 409s in a row count as a failed save (the spec 48 retry waits apply).
+const MAX_CONFLICTS = 3
 
 export const EMPTY_STATE = {
   stats: {},
@@ -55,13 +57,50 @@ const KEY_REJECTED_MESSAGE = "Write key rejected. Unlock again."
 
 const byteLength = text => new TextEncoder().encode(text).length
 
+// The version a stored record counts as having: its `updatedAt`, else "none".
+const versionOf = raw =>
+  typeof raw?.updatedAt === "string" && raw.updatedAt ? raw.updatedAt : "none"
+
+const isRecord = value =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+// True when `version` is a real stamp older than the real stamp `than`. A late
+// reply must not move the base back past one we already have. ("none" and
+// unknown are never "older": they carry no time.)
+const isOlder = (version, than) =>
+  typeof than === "string" &&
+  than !== "none" &&
+  version !== "none" &&
+  version < than
+
+// Reads a JSON reply; null when there is no body or it is not JSON.
+const readJson = async res => {
+  try {
+    return await res.json()
+  } catch {
+    return null
+  }
+}
+
 // onStatus(status, error): `error` is undefined when the error text should be
 // left alone, null when it should be cleared, a string when it is set.
 //
-// Saving rules: one normal save at a time; a change made meanwhile is sent when
-// it ends. The state is "unsaved" (`version > savedVersion`) until a 2xx reply
-// for a save that held the latest change. `flush()` is the one send that may run
-// beside another request.
+// Saving and merging. The page shows `view` = `applyEdits(base, [...sending,
+// ...pending])`:
+//   base         the last record known to be on the server
+//   baseVersion  its `updatedAt`, "none" if it has none, null if unknown
+//   sending      edits that went into a request (until a 2xx confirms them)
+//   pending      later edits, not sent yet
+// Every save sends the whole view with `X-Base-Updated-At: baseVersion`, never
+// without it. The server refuses (409) if its record moved on and answers with
+// that record; we take it as the new base, put our unconfirmed edits on top
+// (this page's change wins for the same item) and save again. The local base
+// after a 200 is the state we sent; the server may store it slightly cleaned
+// up (sanitize), and the next 409 or load corrects that.
+//
+// One normal save (or a reload) at a time; a change made meanwhile is sent when
+// it ends. The state is clean only when a 2xx reply covered every edit.
+// `flush()` is the one send that may run beside another request.
 export function createProgressSync({
   url,
   fetchFn = (...args) => fetch(...args),
@@ -70,21 +109,24 @@ export function createProgressSync({
   onStatus,
   onKeyRejected,
 }) {
-  let state = EMPTY_STATE
+  let base = EMPTY_STATE
+  let baseVersion = "none" // null: unknown, load again before the next save
+  let sending = []
+  let pending = []
+  let state = EMPTY_STATE // the view
   let loaded = false
   let stopped = false
   // Bumped by load() and stop(): an answer from an older load is ignored.
   let loadGeneration = 0
 
-  let version = 0 // counts changes
-  let savedVersion = 0 // newest change a 2xx reply has confirmed
-  let sentVersion = 0 // newest change put in a request so far
   let lastChangeAt = 0
-  const flying = [] // `version` of every request in flight
-  let racing = false // a flush started beside another request
+  let editedSinceSend = false // update() ran after the newest request started
+  const flying = [] // requests in flight: { edits: Set, state }
+  let reloading = false // loading the base again before a save
   let wantSend = false // verifyKey() arrived while a request was in flight
   let keyRejected = false // a 401 came back and no save has started since
   let retryCount = 0
+  let conflicts = 0 // 409s in a row
   let sendTimer = null
   let retryTimer = null
 
@@ -95,21 +137,71 @@ export function createProgressSync({
     retryTimer = null
   }
 
-  const isClean = () => savedVersion >= version
+  const isClean = () => sending.length === 0 && pending.length === 0
+  const isBusy = () => flying.length > 0 || reloading
+  const refreshView = () => {
+    state = applyEdits(base, [...sending, ...pending])
+  }
+  // Outcomes that are not an error for the person using the page.
+  const isGood = outcome => outcome === "ok" || outcome === "conflict"
+  const isCarried = edit => flying.some(req => req.edits.has(edit))
+  const isUnconfirmed = edit => sending.includes(edit) || pending.includes(edit)
 
-  // Sends the current state. Normal sends never run beside another request;
-  // only `keepalive` (flush) may.
+  const fetchRecord = () =>
+    withTimeout(signal =>
+      fetchFn(url, { signal }).then(res => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.json()
+      }),
+    )
+
+  // Takes `record` (a reply from the server) as the base, with our unconfirmed
+  // edits on top.
+  const adopt = record => {
+    base = normalize(record)
+    baseVersion = versionOf(record)
+    refreshView()
+    onState(state)
+  }
+
+  // Loads the base again, then sends. Used when the version is unknown.
+  const reloadThenSend = keepalive => {
+    reloading = true
+    // Edits made before or during the reload go out with the save after it.
+    editedSinceSend = false
+    clearTimers()
+    return fetchRecord().then(
+      record => {
+        reloading = false
+        adopt(record)
+        return send(keepalive)
+      },
+      err => {
+        reloading = false
+        // Beside a save in flight: its own end decides what happens next.
+        if (flying.length > 0) return Promise.resolve()
+        return settle("retry", `Save failed: could not load (${err.message})`)
+      },
+    )
+  }
+
+  // Sends the view. Normal sends never run beside another request; only
+  // `keepalive` (flush) may.
   const send = (keepalive = false) => {
-    wantSend = false
     const writeKey = getKey()
     if (!writeKey || !loaded) return Promise.resolve()
-    if (!keepalive && flying.length > 0) return Promise.resolve()
+    if (reloading || (!keepalive && flying.length > 0)) return Promise.resolve()
+    wantSend = false
+    if (baseVersion === null) return reloadThenSend(keepalive)
     clearTimers()
     keyRejected = false
-    const body = JSON.stringify(state)
-    const sentAt = version
-    sentVersion = Math.max(sentVersion, sentAt)
-    flying.push(sentAt)
+    sending = [...sending, ...pending]
+    pending = []
+    editedSinceSend = false
+    const sentState = applyEdits(base, sending)
+    const body = JSON.stringify(sentState)
+    const req = { edits: new Set(sending), state: sentState }
+    flying.push(req)
     onStatus("saving")
     return withTimeout(signal =>
       fetchFn(url, {
@@ -118,69 +210,114 @@ export function createProgressSync({
         headers: {
           "Content-Type": "application/json",
           "X-Tracker-Key": writeKey,
+          "X-Base-Updated-At": baseVersion,
         },
         body,
         signal,
+      }).then(async res => {
+        if (res.status === 401) {
+          return { outcome: "key", message: KEY_REJECTED_MESSAGE }
+        }
+        if (res.status === 409) {
+          const answer = await readJson(res)
+          return {
+            outcome: "conflict",
+            current: isRecord(answer?.current) ? answer.current : null,
+          }
+        }
+        if (res.ok) {
+          // A 2xx without `updatedAt` (204 from an older function) saved, but
+          // we cannot tell which version it made.
+          const answer = await readJson(res)
+          const stamp = answer?.updatedAt
+          return {
+            outcome: "ok",
+            updatedAt: typeof stamp === "string" && stamp ? stamp : null,
+          }
+        }
+        // 400 and 413 would fail again with the same body; so would any
+        // other refusal. Only a busy or broken server is worth waiting for.
+        const retryable = res.status === 429 || res.status >= 500
+        return {
+          outcome: retryable ? "retry" : "fatal",
+          message: `Save failed: HTTP ${res.status}`,
+        }
       }),
     )
-      .then(
-        res => {
-          if (res.status === 401) {
-            return {
-              outcome: "key",
-              message: KEY_REJECTED_MESSAGE,
-            }
-          }
-          if (res.ok) return { outcome: "ok" }
-          // 400 and 413 would fail again with the same body; so would any
-          // other refusal. Only a busy or broken server is worth waiting for.
-          const retryable = res.status === 429 || res.status >= 500
-          return {
-            outcome: retryable ? "retry" : "fatal",
-            message: `Save failed: HTTP ${res.status}`,
-          }
-        },
-        err => ({ outcome: "retry", message: `Save failed: ${err.message}` }),
-      )
-      .then(result => finish(sentAt, result))
+      .catch(err => ({
+        outcome: "retry",
+        message: `Save failed: ${err.message}`,
+      }))
+      .then(result => finish(req, result))
   }
 
-  const finish = (sentAt, { outcome, message }) => {
-    flying.splice(flying.indexOf(sentAt), 1)
-    if (outcome === "ok") {
-      // After a flush beside another save the older one may have landed last,
-      // so only the final re-send (below) can make the state clean.
-      if (!racing) savedVersion = Math.max(savedVersion, sentAt)
-      retryCount = 0
+  const finish = (req, result) => {
+    flying.splice(flying.indexOf(req), 1)
+    let { outcome, message } = result
+    const confirm = () => {
+      sending = sending.filter(edit => !req.edits.has(edit))
+      pending = pending.filter(edit => !req.edits.has(edit))
     }
-    if (outcome === "key") {
+
+    if (outcome !== "conflict") conflicts = 0
+    if (outcome === "ok") {
+      confirm()
+      retryCount = 0
+      if (result.updatedAt === null) {
+        base = req.state
+        baseVersion = null
+      } else if (!isOlder(result.updatedAt, baseVersion)) {
+        base = req.state
+        baseVersion = result.updatedAt
+      }
+    } else if (outcome === "conflict") {
+      conflicts++
+      if (!result.current) baseVersion = null
+      else if (!isOlder(versionOf(result.current), baseVersion)) {
+        adopt(result.current)
+      }
+      if (conflicts >= MAX_CONFLICTS) {
+        conflicts = 0
+        outcome = "retry"
+        message = "Save failed: HTTP 409"
+      }
+    } else if (outcome === "key") {
       keyRejected = true
       onKeyRejected()
+    }
+    // A failed request whose edits another request already stored changes
+    // nothing: the state is saved. (They are confirmed already.)
+    if (
+      (outcome === "retry" || outcome === "fatal") &&
+      req.edits.size > 0 &&
+      ![...req.edits].some(isUnconfirmed)
+    ) {
+      outcome = "ok"
     }
     // A 401 on any request of a racing pair outlives the other one's 2xx.
     if (keyRejected) message = KEY_REJECTED_MESSAGE
 
     if (flying.length > 0) {
-      onStatus("saving", outcome === "ok" && !keyRejected ? null : message)
-      return
+      onStatus("saving", isGood(outcome) && !keyRejected ? null : message)
+      return Promise.resolve()
     }
-    if (keyRejected || outcome !== "ok") onStatus("error", message)
+    return settle(outcome, message)
+  }
+
+  // Nothing is in flight any more: decide what happens next.
+  const settle = (outcome, message) => {
+    // Edits no request stored go back in front of the later ones.
+    pending = [...sending, ...pending]
+    sending = []
+    if (keyRejected || !isGood(outcome)) onStatus("error", message)
     else onStatus(isClean() ? "saved" : "saving", null)
 
-    if (keyRejected) {
-      // The key is gone: no re-send. Entering a key sends the state.
-      racing = false
-      return
-    }
-    if (racing) {
-      racing = false
-      // Send the newest state once more, at once. If the last reply was a
-      // failure worth waiting for, the retry wait below applies instead.
-      if (outcome !== "retry") return send()
-    }
+    if (keyRejected) return Promise.resolve() // entering a key sends the state
     if (wantSend) return send()
-    if (isClean()) return
-    if (version > sentVersion) {
+    if (isClean()) return Promise.resolve()
+    // Merge done: save again at once.
+    if (outcome === "conflict") return send()
+    if (editedSinceSend) {
       // A change was made while this save ran: send it the normal way.
       retryCount = 0
       const wait = lastChangeAt + SAVE_DEBOUNCE_MS - Date.now()
@@ -189,7 +326,7 @@ export function createProgressSync({
         sendTimer = null
         send()
       }, wait)
-      return
+      return Promise.resolve()
     }
     if (outcome === "retry" && !stopped) {
       const delay =
@@ -199,21 +336,22 @@ export function createProgressSync({
         retryTimer = null
         send()
       }, delay)
+      return Promise.resolve()
     }
+    // A 2xx left edits behind (a flush beside it had failed): send them now.
+    if (outcome === "ok") return send()
+    return Promise.resolve()
   }
 
   const load = () => {
     const generation = ++loadGeneration
     stopped = false
-    return withTimeout(signal =>
-      fetchFn(url, { signal }).then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return res.json()
-      }),
-    )
+    return fetchRecord()
       .then(data => {
         if (generation !== loadGeneration) return
-        state = normalize(data)
+        base = normalize(data)
+        baseVersion = versionOf(data)
+        refreshView()
         loaded = true
         onState(state)
         onStatus("idle")
@@ -227,13 +365,14 @@ export function createProgressSync({
   // `edit` is described in progressEdits.js. The whole state is still sent.
   const update = edit => {
     if (!getKey() || !loaded) return
-    state = applyEdit(state, edit)
-    version++
+    pending = addEdit(pending, edit)
+    editedSinceSend = true
+    refreshView()
     lastChangeAt = Date.now()
     retryCount = 0
     clearTimers()
     // While a request is in flight, finish() sends the newest state.
-    if (flying.length === 0) {
+    if (!isBusy()) {
       sendTimer = setTimeout(() => {
         sendTimer = null
         send()
@@ -243,30 +382,35 @@ export function createProgressSync({
   }
 
   // Send unsaved state at once (page hidden: phone lock, tab switch). The page
-  // may die a moment later, so this may run beside a save in flight.
+  // may die a moment later, so this may run beside a save in flight. It always
+  // carries `X-Base-Updated-At`, so a tab loaded long ago cannot erase what
+  // another device saved. If the running save lands first, this one gets a 409,
+  // and a page that is still alive merges and saves again. If the page was
+  // killed, only the edits made during that last save are lost. With an unknown
+  // version the base is loaded first, which a dying page may not survive.
   const flush = () => {
-    if (!loaded || !getKey() || isClean()) return Promise.resolve()
+    if (!loaded || !getKey() || reloading) return Promise.resolve()
     // The newest state is already on its way (pagehide and visibilitychange
     // usually fire together).
-    if (flying.some(v => v >= version)) return Promise.resolve()
-    if (flying.length > 0) racing = true
+    if (![...sending, ...pending].some(edit => !isCarried(edit))) {
+      return Promise.resolve()
+    }
     return send(true)
   }
 
   // The network or the page came back: send unsaved state now, unless a
   // request is running.
   const retryNow = () => {
-    if (!loaded || !getKey() || flying.length > 0 || isClean()) {
-      return Promise.resolve()
-    }
+    if (!loaded || !getKey() || isBusy() || isClean()) return Promise.resolve()
     return send()
   }
 
   // Test the key by writing the current state back, but never before the
-  // initial load has landed (would wipe the stored record).
+  // initial load has landed (would wipe the stored record). A 409 also proves
+  // the key was accepted (the server checks it first).
   const verifyKey = () => {
     if (!loaded) return Promise.resolve()
-    if (flying.length > 0) {
+    if (isBusy()) {
       wantSend = true
       return Promise.resolve()
     }

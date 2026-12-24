@@ -5,3 +5,4 @@
 - src/components/games/GameTracker.jsx:333 and VisorHud.jsx:49: status `error` has no text or light, so the HUD says "editing" while saves fail; the error banner's `onClick={dismissError}` hides it while ticks stay unsaved and retrying (spec 48 allows no new texts or markup).
 - netlify/functions/game-progress.js:136 + src/components/games/progressSync.js: a client state over 64 KB before the server's trimming (notes 2000 chars etc.) gets 413 on every save; apply the server's caps before sending.
 - src/components/games/progressSync.js (keepalive): the 64 KB browser limit is a total across in-flight bodies; two flushes of ~60 KB each would make the second fail (recovers via retry).
+- src/components/games/progressSync.test.js:~930 / progressEdits.js: client does not cap notes at 2000 chars (server truncates) or 64 KB (server 413s); a 70000-char note test passes only against the fake server

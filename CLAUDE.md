@@ -97,6 +97,8 @@
   every 60 s; 400/413/401 are not retried on a timer. Page hide sends unsaved
   state with `keepalive` (not over 60,000 bytes); `online` and the page
   becoming visible call `retryNow()`.
+- Two devices: each save sends `X-Base-Updated-At` (the `updatedAt` it started from). On a
+  409 the page takes the server's record, puts its unsent edits on top (its change wins) and saves again.
 - "Next up" = pinned item, else the first undone `route` id, else the first
   undone item on the page.
 - **"I'm stuck, what next?" workflow:** GET the progress blob first. Then update
