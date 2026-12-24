@@ -1,31 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { EMPTY_STATE, createProgressSync } from "./progressSync"
 
 // Own slot: /pages-per-day keeps the (different) soundtrack key in "tracker-key".
 const KEY_STORAGE = "game-tracker-key"
-const SAVE_DEBOUNCE_MS = 300
-
 const getApiUrl = () =>
   import.meta.env.DEV
     ? "/api/game-progress"
     : "/.netlify/functions/game-progress"
 
-export const EMPTY_STATE = {
-  stats: {},
-  done: {},
-  notes: {},
-  pin: null,
-  custom: {},
-  closed: {},
-}
-
-const normalize = raw => ({
-  stats: raw?.stats ?? {},
-  done: raw?.done ?? {},
-  notes: raw?.notes ?? {},
-  pin: raw?.pin ?? null,
-  custom: raw?.custom ?? {},
-  closed: raw?.closed ?? {},
-})
+export { EMPTY_STATE }
 
 const readStoredKey = () => {
   if (typeof window === "undefined") return null
@@ -43,19 +26,13 @@ export default function useProgress(slug) {
   const [key, setKeyState] = useState(null)
 
   const keyRef = useRef(null)
-  const stateRef = useRef(EMPTY_STATE)
-  const timerRef = useRef(null)
-  const dirtyRef = useRef(false)
-  const loadedRef = useRef(false)
+  const syncRef = useRef(null)
 
-  stateRef.current = state
   keyRef.current = key
 
   useEffect(() => {
     setKeyState(readStoredKey())
   }, [])
-
-  const url = `${getApiUrl()}?game=${encodeURIComponent(slug)}`
 
   const clearKey = useCallback(() => {
     try {
@@ -66,102 +43,46 @@ export default function useProgress(slug) {
     setKeyState(null)
   }, [])
 
-  const save = useCallback(
-    (payload, keepalive = false) => {
-      const writeKey = keyRef.current
-      if (!writeKey) return Promise.resolve()
-      dirtyRef.current = false
-      setStatus("saving")
-      return fetch(url, {
-        method: "PUT",
-        keepalive,
-        headers: {
-          "Content-Type": "application/json",
-          "X-Tracker-Key": writeKey,
-        },
-        body: JSON.stringify(payload),
-      })
-        .then(res => {
-          if (res.status === 401) {
-            clearKey()
-            setError("Write key rejected. Unlock again.")
-            setStatus("error")
-            return
-          }
-          if (!res.ok) throw new Error(`HTTP ${res.status}`)
-          setStatus("saved")
-          setError(null)
-        })
-        .catch(err => {
-          setError(`Save failed: ${err.message}`)
-          setStatus("error")
-        })
-    },
-    [url, clearKey],
-  )
+  // One sync object per mount. The slug is fixed while mounted: each game is
+  // its own page, so the URL is captured once here.
+  if (!syncRef.current) {
+    syncRef.current = createProgressSync({
+      url: `${getApiUrl()}?game=${encodeURIComponent(slug)}`,
+      getKey: () => keyRef.current,
+      onState: setState,
+      onStatus: (next, nextError) => {
+        setStatus(next)
+        if (nextError !== undefined) setError(nextError)
+      },
+      onKeyRejected: clearKey,
+    })
+  }
+  const sync = syncRef.current
 
   // Initial load.
   useEffect(() => {
-    let cancelled = false
-    fetch(url)
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return res.json()
-      })
-      .then(data => {
-        if (cancelled) return
-        setState(normalize(data))
-        loadedRef.current = true
-        setStatus("idle")
-      })
-      .catch(err => {
-        if (cancelled) return
-        setError(`Could not load progress: ${err.message}`)
-        setStatus("error")
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [url])
+    sync.load()
+    return () => sync.stop()
+  }, [sync])
 
-  const update = useCallback(
-    fn => {
-      if (!keyRef.current || !loadedRef.current) return
-      setState(prev => {
-        const next = fn(prev)
-        stateRef.current = next
-        dirtyRef.current = true
-        if (timerRef.current) clearTimeout(timerRef.current)
-        timerRef.current = setTimeout(() => {
-          timerRef.current = null
-          save(stateRef.current)
-        }, SAVE_DEBOUNCE_MS)
-        return next
-      })
-    },
-    [save],
-  )
-
-  // Flush a pending save when the page is hidden (phone lock, tab switch).
+  // Flush a pending save when the page is hidden (phone lock, tab switch);
+  // send unsaved state again when the page is visible or the network is back.
   useEffect(() => {
-    const flush = () => {
-      if (!dirtyRef.current || !keyRef.current) return
-      if (timerRef.current) {
-        clearTimeout(timerRef.current)
-        timerRef.current = null
-      }
-      save(stateRef.current, true)
-    }
+    const flush = () => sync.flush()
+    const retry = () => sync.retryNow()
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush()
+      else retry()
     }
     window.addEventListener("pagehide", flush)
+    window.addEventListener("online", retry)
     document.addEventListener("visibilitychange", onVisibility)
     return () => {
       window.removeEventListener("pagehide", flush)
+      window.removeEventListener("online", retry)
       document.removeEventListener("visibilitychange", onVisibility)
     }
-  }, [save])
+  }, [sync])
 
   const setKey = useCallback(
     value => {
@@ -175,16 +96,14 @@ export default function useProgress(slug) {
       keyRef.current = trimmed
       setKeyState(trimmed)
       setError(null)
-      // Verify the key immediately by writing the current state back,
-      // but never before the initial load has landed (would wipe the blob).
-      if (loadedRef.current) save(stateRef.current)
+      sync.verifyKey()
     },
-    [save],
+    [sync],
   )
 
   return {
     state,
-    update,
+    update: sync.update,
     status,
     canWrite: Boolean(key),
     setKey,

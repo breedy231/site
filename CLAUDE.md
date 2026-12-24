@@ -92,6 +92,13 @@
   Every save stamps a server-side `updatedAt` on the blob; `/now` uses it
   (`src/components/games/playing.js` + `pickPlayingGame`) for the "Playing" card: the game
   changed most recently, if within 30 days. Steam is not consulted there.
+- Saving (`progressSync.js`): one save in flight at a time; a failed save
+  (network, 5xx, 429, or no answer in 15 s) is retried after 5 s, 15 s, then
+  every 60 s; 400/413/401 are not retried on a timer. Page hide sends unsaved
+  state with `keepalive` (not over 60,000 bytes); `online` and the page
+  becoming visible call `retryNow()`.
+- Two devices: each save sends `X-Base-Updated-At` (the `updatedAt` it started from). On a
+  409 the page takes the server's record, puts its unsent edits on top (its change wins) and saves again.
 - "Next up" = pinned item, else the first undone `route` id, else the first
   undone item on the page.
 - **"I'm stuck, what next?" workflow:** GET the progress blob first. Then update
@@ -112,6 +119,13 @@ All functions in `netlify/functions/` use modern Netlify Functions V2 format:
 7. **reading-soundtrack.js** - Book -> lyrics-free Spotify playlist. `?step=picks` (Wikipedia description + Claude Haiku 5.5 picks instrumental albums), then `?step=build` (Spotify search + create/replace private playlist "Reading: <Title>"). Split in two so each call fits the sync timeout. Public GET of cached results; POSTs key-gated by `TRACKER_KEY`. Logic in `lib/soundtrack.js` + `lib/spotify.js`. UI: "Reading soundtrack" section at the bottom of the static `public/pages-per-day/index.html` (plain JS; uses the book saved in `localStorage["ppd-book"]`; only shows on a device with the tracker key, `?admin` shows the unlock field).
 8. **spotify-auth.js** - One-time Spotify connect (key-gated POST returns the authorize URL; GET is the OAuth callback). Tokens in Blobs store `reading-soundtrack`.
 9. **steam.js** - Steam achievements + playtime for one `appid`, cached 10 min in Blobs (`steam:<appid>` in the `game-tracker` store). `?refresh=1` bypasses the cache. Private profiles return 200 with empty `achievements` and a `warning`; upstream failures serve stale cache, else 502.
+10. **Progress backups** (`lib/progress-backups.js`, no endpoint) - `game-progress.js` and `progress.js` copy the stored record into Blobs store `progress-backups` just before a save overwrites it: key `<kind>/<key>/YYYY-MM-DD` (UTC day, e.g. `game/elden-ring/...`, `lang/spanish/...`), one copy per day (the state before that day's first save), about 30 kept. Never fails the save. Both functions can also list, read and restore the copies (no UI; the owner calls them by hand). Game requests need the write key (`X-Tracker-Key`); lang ones use the login cookie, and `?plan=<slug>` replaces `?game=<slug>`:
+    - `GET /api/game-progress?game=<slug>&backups=1` -> `{ backups: [name, ...] }`, newest first
+    - `GET /api/game-progress?game=<slug>&backup=<name>` -> that copy, or 404 `No such backup`
+    - `POST /api/game-progress?game=<slug>&restore=<name>` -> `{ restored: <name> }` (reads no body)
+    - A name is a UTC day, `YYYY-MM-DD` (a save after 6 pm Central in winter, 7 pm in summer, is stored under tomorrow's date), or `YYYY-MM-DD-before-restore-<ms>`. Anything else is 400 `Bad backup name`.
+    - A restore first saves the current record as `<today>-before-restore-<ms>` (so a restore can be undone by restoring that name), then saves the copy through the function's own `sanitize` (games get a fresh `updatedAt`). It stops with 500 if that safety copy cannot be saved. Before-restore copies count toward the 30 and are pruned only by the next day's first save, oldest first.
+    - **After a restore, reload every open tracker tab.** An old tab still holds the old state and can save over the restore.
 
 ### Function Format
 

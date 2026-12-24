@@ -5,6 +5,13 @@
 //   GET  /api/progress[?plan=<slug>] -> { checked, start }   (default if nothing stored yet)
 //   POST /api/progress[?plan=<slug>]  { checked, start }      -> 204
 //
+// Daily copies of the stored record (see lib/progress-backups.js), for the same
+// plan param. The cookie check above covers them.
+//
+//   GET  ?plan=<slug>&backups=1       -> { backups: [name, ...] }, newest first
+//   GET  ?plan=<slug>&backup=<name>   -> that copy, or 404
+//   POST ?plan=<slug>&restore=<name>  -> { restored: name }; no body is read
+//
 // On POST, `start` must be a real YYYY-MM-DD date (else the plan default is
 // saved) and `checked` must be an object (else {} is saved).
 //
@@ -14,6 +21,12 @@
 import { getStore } from "@netlify/blobs"
 import { isAuthed } from "./lib/auth-cookie.js"
 import { isRealDate } from "./lib/real-date.js"
+import {
+  backupBeforeSave,
+  parseBackupRequest,
+  readStoredForBackup,
+  serveBackupAction,
+} from "./lib/progress-backups.js"
 
 const STORE_NAME = "lang-plan"
 const MAX_BODY_BYTES = 64 * 1024
@@ -60,6 +73,18 @@ export default async function handler(req) {
   // Strong consistency so a write on one device is immediately visible on another.
   const openStore = () => getStore({ name: STORE_NAME, consistency: "strong" })
 
+  const backupRequest = parseBackupRequest(url, req.method)
+  if (backupRequest) {
+    return serveBackupAction({
+      ...backupRequest,
+      kind: "lang",
+      key: plan.key,
+      openMainStore: openStore,
+      build: copy => sanitize(copy, plan.start),
+      now: new Date(),
+    })
+  }
+
   if (req.method === "GET") {
     try {
       const data = await openStore().get(plan.key, { type: "json" })
@@ -93,7 +118,15 @@ export default async function handler(req) {
       return json({ error: "Bad request" }, 400)
     }
     try {
-      await openStore().setJSON(plan.key, sanitize(body, plan.start))
+      const store = openStore()
+      // Daily copy of what is about to be overwritten; cannot fail the save.
+      await backupBeforeSave({
+        kind: "lang",
+        key: plan.key,
+        record: await readStoredForBackup(store, plan.key),
+        now: new Date(),
+      })
+      await store.setJSON(plan.key, sanitize(body, plan.start))
     } catch (error) {
       console.error("Error in progress function:", error)
       return json({ error: "Failed to save progress" }, 500)
