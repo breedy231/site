@@ -14,6 +14,10 @@
 
 import { getStore } from "@netlify/blobs"
 import { isAuthedForWrite } from "./lib/tracker-key.js"
+import {
+  backupBeforeSave,
+  readStoredForBackup,
+} from "./lib/progress-backups.js"
 
 const STORE_NAME = "game-tracker"
 const MAX_BODY_BYTES = 64 * 1024
@@ -127,9 +131,17 @@ async function handleWrite(req, game) {
 
   try {
     const store = getStore({ name: STORE_NAME, consistency: "strong" })
+    const now = new Date()
+    // Daily copy of what is about to be overwritten; cannot fail the save.
+    await backupBeforeSave({
+      kind: "game",
+      key: game,
+      record: await readStoredForBackup(store, game),
+      now,
+    })
     await store.setJSON(game, {
       ...sanitize(body),
-      updatedAt: new Date().toISOString(),
+      updatedAt: now.toISOString(),
     })
   } catch (error) {
     console.error("Error in game-progress function:", error)

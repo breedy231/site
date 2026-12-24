@@ -5,8 +5,17 @@ const store = {
   setJSON: vi.fn(),
 }
 
+// The daily-backup store (name "progress-backups"); see progress-backups.js.
+const backupStore = {
+  setJSON: vi.fn(),
+  list: vi.fn(),
+  delete: vi.fn(),
+}
+
 vi.mock("@netlify/blobs", () => ({
-  getStore: vi.fn(() => store),
+  getStore: vi.fn(({ name }) =>
+    name === "progress-backups" ? backupStore : store,
+  ),
 }))
 
 const { getStore } = await import("@netlify/blobs")
@@ -59,6 +68,9 @@ async function saved(body) {
 beforeEach(() => {
   store.get.mockReset()
   store.setJSON.mockReset()
+  backupStore.setJSON.mockReset().mockResolvedValue({ modified: true })
+  backupStore.list.mockReset().mockResolvedValue({ blobs: [], directories: [] })
+  backupStore.delete.mockReset().mockResolvedValue(undefined)
   getStore.mockClear()
   setKeys({ game: KEY })
 })
@@ -556,5 +568,115 @@ describe("store failures", () => {
     const res = await handler(request("PUT", { key: "wrong", body: "{}" }))
     expect(res.status).toBe(401)
     expect(errorSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe("daily backup", () => {
+  let errorSpy
+  const OLD = { done: { a: true }, notes: { a: "old" }, updatedAt: "then" }
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    errorSpy.mockRestore()
+  })
+
+  it("hands the old record to the backup store and the new one to the main store", async () => {
+    store.get.mockResolvedValue(OLD)
+    const res = await put({ done: { b: true } })
+    expect(res.status).toBe(204)
+    expect(store.get).toHaveBeenCalledWith("elden-ring", { type: "json" })
+    expect(getStore).toHaveBeenCalledWith({
+      name: "progress-backups",
+      consistency: "strong",
+    })
+    expect(backupStore.setJSON).toHaveBeenCalledTimes(1)
+    const [key, record, options] = backupStore.setJSON.mock.calls[0]
+    expect(key).toMatch(/^game\/elden-ring\/\d{4}-\d{2}-\d{2}$/)
+    expect(record).toEqual(OLD)
+    expect(options).toEqual({ onlyIfNew: true })
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+    expect(store.setJSON.mock.calls[0][0]).toBe("elden-ring")
+    expect(store.setJSON.mock.calls[0][1].done).toEqual({ b: true })
+  })
+
+  it("makes the backup before the main write", async () => {
+    store.get.mockResolvedValue(OLD)
+    const order = []
+    backupStore.setJSON.mockImplementation(async () => {
+      order.push("backup")
+      return { modified: false }
+    })
+    store.setJSON.mockImplementation(async () => {
+      order.push("save")
+    })
+    await put({})
+    expect(order).toEqual(["backup", "save"])
+  })
+
+  it("backs up nothing when no record is stored yet", async () => {
+    store.get.mockResolvedValue(null)
+    const res = await put({ done: { b: true } })
+    expect(res.status).toBe(204)
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(["PUT", "POST"])("backs up on %s", async method => {
+    store.get.mockResolvedValue(OLD)
+    const res = await handler(
+      request(method, { key: KEY, body: JSON.stringify({}) }),
+    )
+    expect(res.status).toBe(204)
+    expect(backupStore.setJSON).toHaveBeenCalledTimes(1)
+  })
+
+  it("still answers 204 when the backup store rejects", async () => {
+    store.get.mockResolvedValue(OLD)
+    backupStore.setJSON.mockRejectedValue(new Error("backup down"))
+    const res = await put({ done: { b: true } })
+    expect(res.status).toBe(204)
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+  })
+
+  it("still answers 204 when opening the backup store throws", async () => {
+    store.get.mockResolvedValue(OLD)
+    getStore.mockImplementation(({ name }) => {
+      if (name === "progress-backups") throw new Error("no blobs context")
+      return store
+    })
+    try {
+      const res = await put({ done: { b: true } })
+      expect(res.status).toBe(204)
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+    } finally {
+      getStore.mockImplementation(({ name }) =>
+        name === "progress-backups" ? backupStore : store,
+      )
+    }
+  })
+
+  it("still answers 204 and saves when the pre-save read rejects", async () => {
+    store.get.mockRejectedValue(new Error("read failed"))
+    const res = await put({ done: { b: true } })
+    expect(res.status).toBe(204)
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+    expect(errorSpy).toHaveBeenCalled()
+  })
+
+  it.each([
+    ["400 for bad JSON", () => put("not json"), 400],
+    ["400 for an array body", () => put([1]), 400],
+    ["401 for a wrong key", () => put({}, { key: "wrong" }), 401],
+    ["401 for no key", () => put({}, { key: undefined }), 401],
+    ["413 for a big body", () => put({ pad: "x".repeat(65 * 1024) }), 413],
+  ])("makes no backup and no read on %s", async (_label, run, status) => {
+    store.get.mockResolvedValue(OLD)
+    const res = await run()
+    expect(res.status).toBe(status)
+    expect(store.get).not.toHaveBeenCalled()
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
+    expect(store.setJSON).not.toHaveBeenCalled()
   })
 })

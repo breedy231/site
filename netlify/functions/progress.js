@@ -14,6 +14,10 @@
 import { getStore } from "@netlify/blobs"
 import { isAuthed } from "./lib/auth-cookie.js"
 import { isRealDate } from "./lib/real-date.js"
+import {
+  backupBeforeSave,
+  readStoredForBackup,
+} from "./lib/progress-backups.js"
 
 const STORE_NAME = "lang-plan"
 const MAX_BODY_BYTES = 64 * 1024
@@ -93,7 +97,15 @@ export default async function handler(req) {
       return json({ error: "Bad request" }, 400)
     }
     try {
-      await openStore().setJSON(plan.key, sanitize(body, plan.start))
+      const store = openStore()
+      // Daily copy of what is about to be overwritten; cannot fail the save.
+      await backupBeforeSave({
+        kind: "lang",
+        key: plan.key,
+        record: await readStoredForBackup(store, plan.key),
+        now: new Date(),
+      })
+      await store.setJSON(plan.key, sanitize(body, plan.start))
     } catch (error) {
       console.error("Error in progress function:", error)
       return json({ error: "Failed to save progress" }, 500)

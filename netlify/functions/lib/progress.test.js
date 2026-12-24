@@ -5,8 +5,17 @@ const store = {
   setJSON: vi.fn(),
 }
 
+// The daily-backup store (name "progress-backups"); see progress-backups.js.
+const backupStore = {
+  setJSON: vi.fn(),
+  list: vi.fn(),
+  delete: vi.fn(),
+}
+
 vi.mock("@netlify/blobs", () => ({
-  getStore: vi.fn(() => store),
+  getStore: vi.fn(({ name }) =>
+    name === "progress-backups" ? backupStore : store,
+  ),
 }))
 
 vi.mock("./auth-cookie.js", () => ({
@@ -28,6 +37,9 @@ function req(url, { method = "GET", body } = {}) {
 beforeEach(() => {
   store.get.mockReset()
   store.setJSON.mockReset()
+  backupStore.setJSON.mockReset().mockResolvedValue({ modified: true })
+  backupStore.list.mockReset().mockResolvedValue({ blobs: [], directories: [] })
+  backupStore.delete.mockReset().mockResolvedValue(undefined)
   isAuthed.mockReset().mockReturnValue(true)
 })
 
@@ -341,5 +353,148 @@ describe("progress.js POST body size", () => {
     )
     expect(res.status).toBe(204)
     expect(store.setJSON).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe("progress.js daily backup", () => {
+  let errorSpy
+  const OLD = { checked: { "w1a-d0": 1 }, start: "2026-11-02" }
+  const post = (url, body) => handler(req(url, { method: "POST", body }))
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+  })
+  afterEach(() => {
+    errorSpy.mockRestore()
+  })
+
+  it("hands the old record to the backup store and the new one to the main store", async () => {
+    store.get.mockResolvedValue(OLD)
+    const res = await post("https://x/api/progress?plan=spanish", {
+      checked: { b: 1 },
+    })
+    expect(res.status).toBe(204)
+    expect(store.get).toHaveBeenCalledWith("spanish", { type: "json" })
+    expect(getStore).toHaveBeenCalledWith({
+      name: "progress-backups",
+      consistency: "strong",
+    })
+    expect(backupStore.setJSON).toHaveBeenCalledTimes(1)
+    const [key, record, options] = backupStore.setJSON.mock.calls[0]
+    expect(key).toMatch(/^lang\/spanish\/\d{4}-\d{2}-\d{2}$/)
+    expect(record).toEqual(OLD)
+    expect(options).toEqual({ onlyIfNew: true })
+    expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+      checked: { b: 1 },
+      start: "2026-11-02",
+    })
+  })
+
+  it("uses the blob key progress for the default plan", async () => {
+    store.get.mockResolvedValue(OLD)
+    await post("https://x/api/progress", { checked: {} })
+    expect(backupStore.setJSON.mock.calls[0][0]).toMatch(
+      /^lang\/progress\/\d{4}-\d{2}-\d{2}$/,
+    )
+  })
+
+  it("makes the backup before the main write", async () => {
+    store.get.mockResolvedValue(OLD)
+    const order = []
+    backupStore.setJSON.mockImplementation(async () => {
+      order.push("backup")
+      return { modified: false }
+    })
+    store.setJSON.mockImplementation(async () => {
+      order.push("save")
+    })
+    await post("https://x/api/progress", { checked: {} })
+    expect(order).toEqual(["backup", "save"])
+  })
+
+  it("backs up nothing when no record is stored yet", async () => {
+    store.get.mockResolvedValue(null)
+    const res = await post("https://x/api/progress", { checked: {} })
+    expect(res.status).toBe(204)
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+  })
+
+  it("still answers 204 when the backup store rejects", async () => {
+    store.get.mockResolvedValue(OLD)
+    backupStore.setJSON.mockRejectedValue(new Error("backup down"))
+    const res = await post("https://x/api/progress", { checked: {} })
+    expect(res.status).toBe(204)
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+  })
+
+  it("still answers 204 and saves when the pre-save read rejects", async () => {
+    store.get.mockRejectedValue(new Error("read failed"))
+    const res = await post("https://x/api/progress", { checked: {} })
+    expect(res.status).toBe(204)
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
+    expect(store.setJSON).toHaveBeenCalledTimes(1)
+    expect(errorSpy).toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      "400 for bad JSON",
+      () =>
+        handler(
+          new Request("https://x/api/progress", {
+            method: "POST",
+            body: "not json",
+          }),
+        ),
+      400,
+    ],
+    [
+      "400 for an array body",
+      () =>
+        handler(
+          new Request("https://x/api/progress", {
+            method: "POST",
+            body: "[1]",
+          }),
+        ),
+      400,
+    ],
+    [
+      "400 for an unknown plan",
+      () => post("https://x/api/progress?plan=klingon", { checked: {} }),
+      400,
+    ],
+    [
+      "401 when not signed in",
+      () => {
+        isAuthed.mockReturnValue(false)
+        return post("https://x/api/progress", { checked: {} })
+      },
+      401,
+    ],
+    [
+      "413 for a big body",
+      () =>
+        handler(
+          new Request("https://x/api/progress", {
+            method: "POST",
+            body: JSON.stringify({ pad: "x".repeat(65 * 1024) }),
+          }),
+        ),
+      413,
+    ],
+  ])("makes no backup and no read on %s", async (_label, run, status) => {
+    store.get.mockResolvedValue(OLD)
+    const res = await run()
+    expect(res.status).toBe(status)
+    expect(store.get).not.toHaveBeenCalled()
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("makes no backup on a GET", async () => {
+    store.get.mockResolvedValue(OLD)
+    await handler(req("https://x/api/progress"))
+    expect(backupStore.setJSON).not.toHaveBeenCalled()
   })
 })
