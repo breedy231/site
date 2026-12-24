@@ -7,6 +7,7 @@ const store = {
 
 // The daily-backup store (name "progress-backups"); see progress-backups.js.
 const backupStore = {
+  get: vi.fn(),
   setJSON: vi.fn(),
   list: vi.fn(),
   delete: vi.fn(),
@@ -37,6 +38,7 @@ function req(url, { method = "GET", body } = {}) {
 beforeEach(() => {
   store.get.mockReset()
   store.setJSON.mockReset()
+  backupStore.get.mockReset()
   backupStore.setJSON.mockReset().mockResolvedValue({ modified: true })
   backupStore.list.mockReset().mockResolvedValue({ blobs: [], directories: [] })
   backupStore.delete.mockReset().mockResolvedValue(undefined)
@@ -496,5 +498,327 @@ describe("progress.js daily backup", () => {
     store.get.mockResolvedValue(OLD)
     await handler(req("https://x/api/progress"))
     expect(backupStore.setJSON).not.toHaveBeenCalled()
+  })
+})
+
+describe("progress.js list and restore backups", () => {
+  const A = { checked: { a: 1 }, start: "2026-11-02" }
+  const B = {
+    checked: { b: 1, c: 0 },
+    start: "2026-11-09",
+    extra: "junk",
+  }
+  const NOW = new Date("2026-12-24T15:30:00.123Z")
+  const NAME = "2026-12-01"
+  const BEFORE = `2026-12-24-before-restore-${NOW.getTime()}`
+  const base = "https://x/api/progress?plan=spanish"
+
+  const get = qs => handler(req(`${base}&${qs}`))
+  const list = () => get("backups=1")
+  const read = name => get(`backup=${encodeURIComponent(name)}`)
+  const restore = (name, opts) =>
+    handler(
+      new Request(`${base}&restore=${encodeURIComponent(name)}`, {
+        method: "POST",
+        ...opts,
+      }),
+    )
+
+  const expectNoStoreCalls = () => {
+    expect(getStore).not.toHaveBeenCalled()
+    for (const fn of [store.get, store.setJSON]) {
+      expect(fn).not.toHaveBeenCalled()
+    }
+    for (const fn of Object.values(backupStore)) {
+      expect(fn).not.toHaveBeenCalled()
+    }
+  }
+
+  let errorSpy
+  beforeEach(() => {
+    getStore.mockClear()
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    errorSpy.mockRestore()
+  })
+
+  describe("list", () => {
+    it("answers the names newest first, with before-restore copies in place", async () => {
+      backupStore.list.mockResolvedValue({
+        blobs: [
+          { key: "lang/spanish/2026-12-01", etag: "e" },
+          { key: "lang/spanish/2026-12-03", etag: "e" },
+          { key: "lang/spanish/2026-12-03-before-restore-1700000000000" },
+          { key: "lang/spanish/2026-12-02", etag: "e" },
+          { key: "lang/spanish/readme", etag: "e" },
+        ],
+        directories: [],
+      })
+      const res = await list()
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({
+        backups: [
+          "2026-12-03-before-restore-1700000000000",
+          "2026-12-03",
+          "2026-12-02",
+          "2026-12-01",
+        ],
+      })
+      expect(backupStore.list).toHaveBeenCalledWith({
+        prefix: "lang/spanish/",
+      })
+    })
+
+    it("answers an empty list when there are no copies", async () => {
+      const res = await list()
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ backups: [] })
+    })
+
+    it("uses the blob key for the default plan", async () => {
+      await handler(req("https://x/api/progress?backups=1"))
+      expect(backupStore.list).toHaveBeenCalledWith({
+        prefix: "lang/progress/",
+      })
+    })
+
+    it("answers 500 when the backup store fails", async () => {
+      backupStore.list.mockRejectedValue(new Error("down"))
+      const res = await list()
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to load backups" })
+    })
+  })
+
+  describe("read one", () => {
+    it("answers 200 with that copy", async () => {
+      backupStore.get.mockResolvedValue(B)
+      const res = await read(NAME)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual(B)
+      expect(backupStore.get).toHaveBeenCalledWith(`lang/spanish/${NAME}`, {
+        type: "json",
+      })
+    })
+
+    it("answers 404 when there is no such copy", async () => {
+      backupStore.get.mockResolvedValue(null)
+      const res = await read(NAME)
+      expect(res.status).toBe(404)
+      expect(await res.json()).toEqual({ error: "No such backup" })
+    })
+
+    it("answers 500 when the backup store fails", async () => {
+      backupStore.get.mockRejectedValue(new Error("down"))
+      const res = await read(NAME)
+      expect(res.status).toBe(500)
+    })
+  })
+
+  describe("bad names", () => {
+    const BAD = [
+      "../x",
+      "2026-1-5",
+      "",
+      "2026-12-01-before-restore-",
+      "2026-12-01-before-restore-abc",
+      "2026-12-01\n",
+      "lang/spanish/2026-12-01",
+    ]
+    it.each(BAD)("read %j answers 400 and reads nothing", async name => {
+      const res = await read(name)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: "Bad backup name" })
+      expectNoStoreCalls()
+    })
+    it.each(BAD)("restore %j answers 400 and touches nothing", async name => {
+      const res = await restore(name)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: "Bad backup name" })
+      expectNoStoreCalls()
+    })
+  })
+
+  describe("auth", () => {
+    it.each([
+      ["list", () => list()],
+      ["read", () => read(NAME)],
+      ["restore", () => restore(NAME)],
+    ])("%s needs the cookie", async (_label, run) => {
+      isAuthed.mockReturnValue(false)
+      const res = await run()
+      expect(res.status).toBe(401)
+      expectNoStoreCalls()
+    })
+
+    it("an unknown plan is still 400", async () => {
+      const res = await handler(
+        req("https://x/api/progress?plan=nope&backups=1"),
+      )
+      expect(res.status).toBe(400)
+      expectNoStoreCalls()
+    })
+  })
+
+  describe("restore", () => {
+    it("copies the current record away, then saves the sanitized copy", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      const order = []
+      backupStore.setJSON.mockImplementation(async () => {
+        order.push("before-restore")
+        return { modified: true }
+      })
+      store.setJSON.mockImplementation(async () => {
+        order.push("record")
+      })
+
+      const res = await restore(NAME)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ restored: NAME })
+      expect(order).toEqual(["before-restore", "record"])
+      expect(backupStore.get).toHaveBeenCalledWith(`lang/spanish/${NAME}`, {
+        type: "json",
+      })
+      expect(store.get).toHaveBeenCalledWith("spanish", { type: "json" })
+      expect(backupStore.setJSON).toHaveBeenCalledWith(
+        `lang/spanish/${BEFORE}`,
+        A,
+        { onlyIfNew: true },
+      )
+      expect(store.setJSON).toHaveBeenCalledWith("spanish", {
+        checked: { b: 1 },
+        start: "2026-11-09",
+      })
+    })
+
+    it("answers 404 and writes nothing when the copy is missing", async () => {
+      backupStore.get.mockResolvedValue(null)
+      store.get.mockResolvedValue(A)
+      const res = await restore(NAME)
+      expect(res.status).toBe(404)
+      expect(await res.json()).toEqual({ error: "No such backup" })
+      expect(backupStore.setJSON).not.toHaveBeenCalled()
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["a string", "oops"],
+      ["an array", [1]],
+    ])(
+      "refuses a copy that is %s, so it cannot blank the record",
+      async (_label, copy) => {
+        backupStore.get.mockResolvedValue(copy)
+        store.get.mockResolvedValue(A)
+        const res = await restore(NAME)
+        expect(res.status).toBe(500)
+        expect(await res.json()).toEqual({ error: "Failed to restore" })
+        expect(store.setJSON).not.toHaveBeenCalled()
+      },
+    )
+
+    it("a rejecting before-restore write gives 500 and leaves the record alone", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      backupStore.setJSON.mockRejectedValue(new Error("backup down"))
+      const res = await restore(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to restore" })
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it("a failed read of the current record gives 500 and writes nothing", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockRejectedValue(new Error("read failed"))
+      const res = await restore(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to restore" })
+      expect(backupStore.setJSON).not.toHaveBeenCalled()
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it("answers 500 when the final save fails", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      store.setJSON.mockRejectedValue(new Error("write failed"))
+      const res = await restore(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to restore" })
+    })
+
+    it("skips the before-restore copy when nothing is stored now", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(null)
+      const res = await restore(NAME)
+      expect(res.status).toBe(200)
+      expect(backupStore.setJSON).not.toHaveBeenCalled()
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+    })
+
+    it("adds 1 ms and tries again when the name is taken", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      backupStore.setJSON
+        .mockResolvedValueOnce({ modified: false })
+        .mockResolvedValueOnce({ modified: true })
+      const res = await restore(NAME)
+      expect(res.status).toBe(200)
+      expect(backupStore.setJSON.mock.calls.map(c => c[0])).toEqual([
+        `lang/spanish/2026-12-24-before-restore-${NOW.getTime()}`,
+        `lang/spanish/2026-12-24-before-restore-${NOW.getTime() + 1}`,
+      ])
+    })
+
+    it("does not read the request body", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      const request = new Request(`${base}&restore=${NAME}`, {
+        method: "POST",
+        body: "not json at all",
+      })
+      const res = await handler(request)
+      expect(res.status).toBe(200)
+      expect(request.bodyUsed).toBe(false)
+    })
+
+    it("restoring twice, then the before-restore copy, brings the first record back", async () => {
+      const main = new Map([["spanish", A]])
+      const backups = new Map([[`lang/spanish/${NAME}`, B]])
+      store.get.mockImplementation(async key => main.get(key) ?? null)
+      store.setJSON.mockImplementation(async (key, value) => {
+        main.set(key, JSON.parse(JSON.stringify(value)))
+      })
+      backupStore.get.mockImplementation(async key => backups.get(key) ?? null)
+      backupStore.setJSON.mockImplementation(async (key, value, options) => {
+        if (options?.onlyIfNew && backups.has(key)) return { modified: false }
+        backups.set(key, JSON.parse(JSON.stringify(value)))
+        return { modified: true }
+      })
+
+      expect((await restore(NAME)).status).toBe(200)
+      expect((await restore(NAME)).status).toBe(200)
+      expect(main.get("spanish").checked).toEqual({ b: 1 })
+
+      const res = await restore(`2026-12-24-before-restore-${NOW.getTime()}`)
+      expect(res.status).toBe(200)
+      expect(main.get("spanish")).toEqual({
+        checked: { a: 1 },
+        start: "2026-11-02",
+      })
+    })
+  })
+
+  it("a plain GET and a plain POST are unchanged by the new parameters", async () => {
+    store.get.mockResolvedValue(A)
+    const res = await handler(req(base))
+    expect(await res.json()).toEqual(A)
+    const post = await handler(
+      req(base, { method: "POST", body: { checked: { z: 1 } } }),
+    )
+    expect(post.status).toBe(204)
   })
 })

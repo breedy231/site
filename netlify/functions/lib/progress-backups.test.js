@@ -191,6 +191,28 @@ describe("backupBeforeSave", () => {
     expect(keys.filter(k => k.startsWith("game/elden-ring/"))).toHaveLength(30)
   })
 
+  it("prunes before-restore copies with the dated ones, oldest first", async () => {
+    backupStore.data.set("game/g/2026-01-01-before-restore-1000", { old: 1 })
+    backupStore.data.set("game/g/2026-01-01", { old: 2 })
+    backupStore.data.set("game/g/2026-01-31-before-restore-9", { keep: true })
+    for (let n = 2; n <= 30; n++) {
+      backupStore.data.set(`game/g/${dateKey(n)}`, { n })
+    }
+    // 32 names now; this save adds a 33rd, so the oldest three go.
+    await backupBeforeSave({
+      kind: "game",
+      key: "g",
+      record: { x: 1 },
+      now: day(31),
+    })
+    const keys = [...backupStore.data.keys()].sort()
+    expect(keys).toHaveLength(30)
+    expect(keys).not.toContain("game/g/2026-01-01")
+    expect(keys).not.toContain("game/g/2026-01-01-before-restore-1000")
+    expect(keys).not.toContain("game/g/2026-01-02")
+    expect(keys).toContain("game/g/2026-01-31-before-restore-9")
+  })
+
   it("does not delete a key under the prefix that is not a date", async () => {
     backupStore.data.set("game/g/README", { keep: true })
     backupStore.data.set("game/g/2026-01-01.bak", { keep: true })

@@ -8,6 +8,13 @@
 //   PUT  /api/game-progress?game=<slug>  { ... }      -> 204
 //   POST /api/game-progress?game=<slug>  { ... }      -> 204 (same as PUT)
 //
+// Daily copies of the stored record (see lib/progress-backups.js). All three
+// need the write key; the plain GET above stays public.
+//
+//   GET  ?game=<slug>&backups=1           -> { backups: [name, ...] }, newest first
+//   GET  ?game=<slug>&backup=<name>       -> that copy, or 404
+//   POST ?game=<slug>&restore=<name>      -> { restored: name }; no body is read
+//
 // Every accepted write stamps `updatedAt` (server clock, ISO string) on the
 // stored record; a client-sent `updatedAt` is ignored. The /now "Playing"
 // card uses it to find the game changed most recently.
@@ -16,7 +23,9 @@ import { getStore } from "@netlify/blobs"
 import { isAuthedForWrite } from "./lib/tracker-key.js"
 import {
   backupBeforeSave,
+  parseBackupRequest,
   readStoredForBackup,
+  serveBackupAction,
 } from "./lib/progress-backups.js"
 
 const STORE_NAME = "game-tracker"
@@ -98,7 +107,8 @@ function sanitize(input) {
   return out
 }
 
-async function handleWrite(req, game) {
+// null when the request carries the write key, else the 503 / 401 to send.
+function denyUnlessAuthed(req) {
   const auth = isAuthedForWrite(
     req,
     process.env.GAME_TRACKER_KEY ? "GAME_TRACKER_KEY" : "TRACKER_KEY",
@@ -107,6 +117,14 @@ async function handleWrite(req, game) {
     return json({ error: "GAME_TRACKER_KEY not configured" }, 503)
   }
   if (!auth.ok) return json({ error: "Unauthorized" }, 401)
+  return null
+}
+
+const openStore = () => getStore({ name: STORE_NAME, consistency: "strong" })
+
+async function handleWrite(req, game) {
+  const denied = denyUnlessAuthed(req)
+  if (denied) return denied
 
   let rawText
   try {
@@ -130,7 +148,7 @@ async function handleWrite(req, game) {
   }
 
   try {
-    const store = getStore({ name: STORE_NAME, consistency: "strong" })
+    const store = openStore()
     const now = new Date()
     // Daily copy of what is about to be overwritten; cannot fail the save.
     await backupBeforeSave({
@@ -161,10 +179,25 @@ export default async function handler(req) {
     return new Response(null, { status: 204 })
   }
 
+  const backupRequest = parseBackupRequest(url, req.method)
+  if (backupRequest) {
+    const denied = denyUnlessAuthed(req)
+    if (denied) return denied
+    const now = new Date()
+    return serveBackupAction({
+      ...backupRequest,
+      kind: "game",
+      key: game,
+      openMainStore: openStore,
+      build: copy => ({ ...sanitize(copy), updatedAt: now.toISOString() }),
+      now,
+    })
+  }
+
   if (req.method === "GET") {
     let data
     try {
-      const store = getStore({ name: STORE_NAME, consistency: "strong" })
+      const store = openStore()
       data = await store.get(game, { type: "json" })
     } catch (error) {
       console.error("Error in game-progress function:", error)

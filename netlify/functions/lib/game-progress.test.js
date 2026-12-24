@@ -7,6 +7,7 @@ const store = {
 
 // The daily-backup store (name "progress-backups"); see progress-backups.js.
 const backupStore = {
+  get: vi.fn(),
   setJSON: vi.fn(),
   list: vi.fn(),
   delete: vi.fn(),
@@ -68,6 +69,7 @@ async function saved(body) {
 beforeEach(() => {
   store.get.mockReset()
   store.setJSON.mockReset()
+  backupStore.get.mockReset()
   backupStore.setJSON.mockReset().mockResolvedValue({ modified: true })
   backupStore.list.mockReset().mockResolvedValue({ blobs: [], directories: [] })
   backupStore.delete.mockReset().mockResolvedValue(undefined)
@@ -678,5 +680,419 @@ describe("daily backup", () => {
     expect(store.get).not.toHaveBeenCalled()
     expect(backupStore.setJSON).not.toHaveBeenCalled()
     expect(store.setJSON).not.toHaveBeenCalled()
+  })
+})
+
+describe("list and restore backups", () => {
+  const A = { done: { a: true }, notes: { a: "current" }, updatedAt: "now" }
+  const B = {
+    done: { b: true, "bad id!": true },
+    notes: { b: "old note" },
+    pin: "b",
+    extra: "junk",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  }
+  const NOW = new Date("2026-12-24T15:30:00.123Z")
+  const NAME = "2026-12-01"
+  const BEFORE = `2026-12-24-before-restore-${NOW.getTime()}`
+  const baseUrl = `${URL_BASE}?game=elden-ring`
+
+  // `key: undefined` sends no key; leaving `key` out sends the right one.
+  const call = (method, qs, opts = {}) => {
+    const key = "key" in opts ? opts.key : KEY
+    return handler(
+      new Request(`${baseUrl}&${qs}`, {
+        method,
+        headers: key === undefined ? {} : { "x-tracker-key": key },
+        body: opts.body,
+      }),
+    )
+  }
+  const list = opts => call("GET", "backups=1", opts)
+  const read = (name, opts) =>
+    call("GET", `backup=${encodeURIComponent(name)}`, opts)
+  const restore = (name, opts) =>
+    call("POST", `restore=${encodeURIComponent(name)}`, opts)
+
+  const expectNoStoreCalls = () => {
+    expect(getStore).not.toHaveBeenCalled()
+    for (const fn of [store.get, store.setJSON]) {
+      expect(fn).not.toHaveBeenCalled()
+    }
+    for (const fn of Object.values(backupStore)) {
+      expect(fn).not.toHaveBeenCalled()
+    }
+  }
+
+  let errorSpy
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {})
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    errorSpy.mockRestore()
+  })
+
+  describe("list", () => {
+    it("answers the names newest first, with before-restore copies in place", async () => {
+      backupStore.list.mockResolvedValue({
+        blobs: [
+          { key: "game/elden-ring/2026-12-01", etag: "e" },
+          { key: "game/elden-ring/2026-12-03", etag: "e" },
+          { key: "game/elden-ring/2026-12-03-before-restore-1700000000000" },
+          { key: "game/elden-ring/2026-12-02", etag: "e" },
+          { key: "game/elden-ring/notes.txt", etag: "e" },
+        ],
+        directories: [],
+      })
+      const res = await list()
+      expect(res.status).toBe(200)
+      expect(res.headers.get("Content-Type")).toBe("application/json")
+      expect(await res.json()).toEqual({
+        backups: [
+          "2026-12-03-before-restore-1700000000000",
+          "2026-12-03",
+          "2026-12-02",
+          "2026-12-01",
+        ],
+      })
+      expect(backupStore.list).toHaveBeenCalledWith({
+        prefix: "game/elden-ring/",
+      })
+      expect(store.get).not.toHaveBeenCalled()
+    })
+
+    it("answers an empty list when there are no copies", async () => {
+      const res = await list()
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ backups: [] })
+    })
+
+    it("answers 500 when the backup store fails", async () => {
+      backupStore.list.mockRejectedValue(new Error("down"))
+      const res = await list()
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to load backups" })
+    })
+  })
+
+  describe("read one", () => {
+    it("answers 200 with that copy", async () => {
+      backupStore.get.mockResolvedValue(B)
+      const res = await read(NAME)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual(B)
+      expect(backupStore.get).toHaveBeenCalledWith(`game/elden-ring/${NAME}`, {
+        type: "json",
+      })
+    })
+
+    it("reads a before-restore copy", async () => {
+      backupStore.get.mockResolvedValue(A)
+      const res = await read(BEFORE)
+      expect(res.status).toBe(200)
+      expect(backupStore.get).toHaveBeenCalledWith(
+        `game/elden-ring/${BEFORE}`,
+        { type: "json" },
+      )
+    })
+
+    it("answers 404 when there is no such copy", async () => {
+      backupStore.get.mockResolvedValue(null)
+      const res = await read(NAME)
+      expect(res.status).toBe(404)
+      expect(await res.json()).toEqual({ error: "No such backup" })
+    })
+
+    it("answers 500 when the backup store fails", async () => {
+      backupStore.get.mockRejectedValue(new Error("down"))
+      const res = await read(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to load backups" })
+    })
+  })
+
+  describe("bad names", () => {
+    const BAD = [
+      "../x",
+      "2026-1-5",
+      "",
+      "2026-12-01-before-restore-",
+      "2026-12-01-before-restore-abc",
+      "2026-12-01/../2026-12-02",
+      "2026-12-01\n",
+      "game/elden-ring/2026-12-01",
+    ]
+    it.each(BAD)("read %j answers 400 and reads nothing", async name => {
+      const res = await read(name)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: "Bad backup name" })
+      expectNoStoreCalls()
+    })
+    it.each(BAD)("restore %j answers 400 and touches nothing", async name => {
+      const res = await restore(name)
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: "Bad backup name" })
+      expectNoStoreCalls()
+    })
+  })
+
+  describe("auth", () => {
+    const requests = [
+      ["list", opts => list(opts)],
+      ["read", opts => read(NAME, opts)],
+      ["restore", opts => restore(NAME, opts)],
+    ]
+    describe.each(requests)("%s", (_label, run) => {
+      it("answers 401 with no key", async () => {
+        const res = await run({ key: undefined })
+        expect(res.status).toBe(401)
+        expect(await res.json()).toEqual({ error: "Unauthorized" })
+        expectNoStoreCalls()
+      })
+      it("answers 401 with a wrong key", async () => {
+        const res = await run({ key: "wrong" })
+        expect(res.status).toBe(401)
+        expectNoStoreCalls()
+      })
+      it("answers 503 when no key is configured", async () => {
+        setKeys({})
+        const res = await run({ key: KEY })
+        expect(res.status).toBe(503)
+        expect(await res.json()).toEqual({
+          error: "GAME_TRACKER_KEY not configured",
+        })
+        expectNoStoreCalls()
+      })
+      it("accepts TRACKER_KEY when GAME_TRACKER_KEY is unset", async () => {
+        setKeys({ tracker: "fallback" })
+        backupStore.get.mockResolvedValue(B)
+        store.get.mockResolvedValue(A)
+        const res = await run({ key: "fallback" })
+        expect(res.status).toBe(200)
+      })
+    })
+
+    it("a plain GET ?game= stays public", async () => {
+      store.get.mockResolvedValue(A)
+      const res = await handler(new Request(baseUrl, { method: "GET" }))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual(A)
+    })
+
+    it("a GET with restore= is still the plain public read", async () => {
+      store.get.mockResolvedValue(A)
+      const res = await handler(
+        new Request(`${baseUrl}&restore=${NAME}`, { method: "GET" }),
+      )
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual(A)
+      expect(store.setJSON).not.toHaveBeenCalled()
+      expect(backupStore.setJSON).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("restore", () => {
+    it("copies the current record away, then saves the sanitized copy", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      const order = []
+      backupStore.setJSON.mockImplementation(async () => {
+        order.push("before-restore")
+        return { modified: true }
+      })
+      store.setJSON.mockImplementation(async () => {
+        order.push("record")
+      })
+
+      const res = await restore(NAME)
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ restored: NAME })
+      expect(order).toEqual(["before-restore", "record"])
+
+      expect(backupStore.get).toHaveBeenCalledWith(`game/elden-ring/${NAME}`, {
+        type: "json",
+      })
+      expect(store.get).toHaveBeenCalledWith("elden-ring", { type: "json" })
+      expect(backupStore.setJSON).toHaveBeenCalledTimes(1)
+      expect(backupStore.setJSON).toHaveBeenCalledWith(
+        `game/elden-ring/${BEFORE}`,
+        A,
+        { onlyIfNew: true },
+      )
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+      expect(store.setJSON).toHaveBeenCalledWith("elden-ring", {
+        stats: {},
+        done: { b: true },
+        notes: { b: "old note" },
+        pin: "b",
+        custom: {},
+        closed: {},
+        updatedAt: NOW.toISOString(),
+      })
+    })
+
+    it("answers 404 and writes nothing when the copy is missing", async () => {
+      backupStore.get.mockResolvedValue(null)
+      store.get.mockResolvedValue(A)
+      const res = await restore(NAME)
+      expect(res.status).toBe(404)
+      expect(await res.json()).toEqual({ error: "No such backup" })
+      expect(backupStore.setJSON).not.toHaveBeenCalled()
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it("answers 500 and writes nothing when reading the copy fails", async () => {
+      backupStore.get.mockRejectedValue(new Error("down"))
+      const res = await restore(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to restore" })
+      expect(backupStore.setJSON).not.toHaveBeenCalled()
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ["a string", "oops"],
+      ["an array", [1]],
+      ["a number", 7],
+    ])(
+      "refuses a copy that is %s, so it cannot blank the record",
+      async (_label, copy) => {
+        backupStore.get.mockResolvedValue(copy)
+        store.get.mockResolvedValue(A)
+        const res = await restore(NAME)
+        expect(res.status).toBe(500)
+        expect(await res.json()).toEqual({ error: "Failed to restore" })
+        expect(backupStore.setJSON).not.toHaveBeenCalled()
+        expect(store.setJSON).not.toHaveBeenCalled()
+      },
+    )
+
+    it("a rejecting before-restore write gives 500 and leaves the record alone", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      backupStore.setJSON.mockRejectedValue(new Error("backup down"))
+      const res = await restore(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to restore" })
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it("a failed read of the current record gives 500 and writes nothing", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockRejectedValue(new Error("read failed"))
+      const res = await restore(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to restore" })
+      expect(backupStore.setJSON).not.toHaveBeenCalled()
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it("answers 500 when the final save fails", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      store.setJSON.mockRejectedValue(new Error("write failed"))
+      const res = await restore(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to restore" })
+    })
+
+    it("skips the before-restore copy when nothing is stored now", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(null)
+      const res = await restore(NAME)
+      expect(res.status).toBe(200)
+      expect(backupStore.setJSON).not.toHaveBeenCalled()
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+    })
+
+    it("adds 1 ms and tries again when the name is taken", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      backupStore.setJSON
+        .mockResolvedValueOnce({ modified: false })
+        .mockResolvedValueOnce({ modified: false })
+        .mockResolvedValueOnce({ modified: true })
+      const res = await restore(NAME)
+      expect(res.status).toBe(200)
+      expect(backupStore.setJSON.mock.calls.map(c => c[0])).toEqual([
+        `game/elden-ring/2026-12-24-before-restore-${NOW.getTime()}`,
+        `game/elden-ring/2026-12-24-before-restore-${NOW.getTime() + 1}`,
+        `game/elden-ring/2026-12-24-before-restore-${NOW.getTime() + 2}`,
+      ])
+      expect(store.setJSON).toHaveBeenCalledTimes(1)
+    })
+
+    it("gives up with 500 if the name stays taken", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      backupStore.setJSON.mockResolvedValue({ modified: false })
+      const res = await restore(NAME)
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: "Failed to restore" })
+      expect(store.setJSON).not.toHaveBeenCalled()
+    })
+
+    it("does not read the request body", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      const req = new Request(`${baseUrl}&restore=${NAME}`, {
+        method: "POST",
+        headers: { "x-tracker-key": KEY },
+        body: "not json at all",
+      })
+      const res = await handler(req)
+      expect(res.status).toBe(200)
+      expect(req.bodyUsed).toBe(false)
+    })
+
+    it("does not also take the daily backup of the record", async () => {
+      backupStore.get.mockResolvedValue(B)
+      store.get.mockResolvedValue(A)
+      await restore(NAME)
+      // One write to the backup store: the before-restore copy, nothing else.
+      expect(backupStore.setJSON).toHaveBeenCalledTimes(1)
+      expect(backupStore.list).not.toHaveBeenCalled()
+    })
+
+    it("restoring twice, then the before-restore copy, brings the first record back", async () => {
+      const main = new Map([["elden-ring", A]])
+      const backups = new Map([[`game/elden-ring/${NAME}`, B]])
+      store.get.mockImplementation(async key => main.get(key) ?? null)
+      store.setJSON.mockImplementation(async (key, value) => {
+        main.set(key, JSON.parse(JSON.stringify(value)))
+      })
+      backupStore.get.mockImplementation(async key => backups.get(key) ?? null)
+      backupStore.setJSON.mockImplementation(async (key, value, options) => {
+        if (options?.onlyIfNew && backups.has(key)) return { modified: false }
+        backups.set(key, JSON.parse(JSON.stringify(value)))
+        return { modified: true }
+      })
+
+      // Same millisecond twice: the second must not overwrite the first copy.
+      expect((await restore(NAME)).status).toBe(200)
+      expect((await restore(NAME)).status).toBe(200)
+      expect(main.get("elden-ring").done).toEqual({ b: true })
+
+      const first = `${NOW.getTime()}`
+      expect(
+        backups.get(`game/elden-ring/2026-12-24-before-restore-${first}`),
+      ).toEqual(A)
+      expect(
+        backups.get(
+          `game/elden-ring/2026-12-24-before-restore-${NOW.getTime() + 1}`,
+        ).done,
+      ).toEqual({ b: true })
+
+      vi.setSystemTime(new Date(NOW.getTime() + 5000))
+      const res = await restore(`2026-12-24-before-restore-${first}`)
+      expect(res.status).toBe(200)
+      const back = main.get("elden-ring")
+      expect(back.done).toEqual(A.done)
+      expect(back.notes).toEqual(A.notes)
+      expect(back.updatedAt).toBe(new Date(NOW.getTime() + 5000).toISOString())
+    })
   })
 })

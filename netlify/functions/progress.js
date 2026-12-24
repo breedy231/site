@@ -5,6 +5,13 @@
 //   GET  /api/progress[?plan=<slug>] -> { checked, start }   (default if nothing stored yet)
 //   POST /api/progress[?plan=<slug>]  { checked, start }      -> 204
 //
+// Daily copies of the stored record (see lib/progress-backups.js), for the same
+// plan param. The cookie check above covers them.
+//
+//   GET  ?plan=<slug>&backups=1       -> { backups: [name, ...] }, newest first
+//   GET  ?plan=<slug>&backup=<name>   -> that copy, or 404
+//   POST ?plan=<slug>&restore=<name>  -> { restored: name }; no body is read
+//
 // On POST, `start` must be a real YYYY-MM-DD date (else the plan default is
 // saved) and `checked` must be an object (else {} is saved).
 //
@@ -16,7 +23,9 @@ import { isAuthed } from "./lib/auth-cookie.js"
 import { isRealDate } from "./lib/real-date.js"
 import {
   backupBeforeSave,
+  parseBackupRequest,
   readStoredForBackup,
+  serveBackupAction,
 } from "./lib/progress-backups.js"
 
 const STORE_NAME = "lang-plan"
@@ -63,6 +72,18 @@ export default async function handler(req) {
 
   // Strong consistency so a write on one device is immediately visible on another.
   const openStore = () => getStore({ name: STORE_NAME, consistency: "strong" })
+
+  const backupRequest = parseBackupRequest(url, req.method)
+  if (backupRequest) {
+    return serveBackupAction({
+      ...backupRequest,
+      kind: "lang",
+      key: plan.key,
+      openMainStore: openStore,
+      build: copy => sanitize(copy, plan.start),
+      now: new Date(),
+    })
+  }
 
   if (req.method === "GET") {
     try {
