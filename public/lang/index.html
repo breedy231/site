@@ -737,6 +737,18 @@
     var sentSeq = 0;        // changeSeq when the newest POST was sent
     var inFlight = 0;       // POSTs sent and not yet ended
     var overlapped = false; // a flush was sent beside another POST
+    // Until one GET has succeeded on this page nothing is POSTed: the state may be
+    // an old or empty phone copy, and sending it would erase the server's record.
+    var loaded = false;
+    var getting = false;    // a GET is running (never two at once)
+    var retryTimer = null;  // the one extra try, 5 s after a failed GET
+    var RETRY_AFTER = 5000;
+    // Changes made on this page since it opened, kept until the server copy has
+    // arrived: marks by id (1 on, 0 off), the start date, and whether a clear
+    // was made (a clear drops the marks remembered before it).
+    var pending;
+    function resetPending(){ pending = { marks: {}, start: null, cleared: false }; }
+    resetPending();
 
     // local cache (optimistic / offline layer)
     function loadLocal(){
@@ -749,8 +761,10 @@
       try{ storage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
     }
 
-    // One request; no answer in 15 s is aborted and counts as failed.
-    function request(url, init){
+    // One request; no answer in 15 s is aborted and counts as failed. With
+    // wantJson the 15 s also cover reading the body, and the result is the parsed
+    // body (null when the answer is not 2xx).
+    function request(url, init, wantJson){
       return new Promise(function(resolve, reject){
         var ctl = typeof AbortController === "function" ? new AbortController() : null;
         var timer = setTimeout(function(){
@@ -762,10 +776,13 @@
         if(ctl) opts.signal = ctl.signal;
         var p;
         try{ p = fetchFn(url, opts); }catch(e){ clearTimeout(timer); reject(e); return; }
-        Promise.resolve(p).then(
-          function(r){ clearTimeout(timer); resolve(r); },
-          function(e){ clearTimeout(timer); reject(e); }
-        );
+        Promise.resolve(p).then(function(r){
+          if(!wantJson){ clearTimeout(timer); resolve(r); return; }
+          return Promise.resolve(r.ok ? r.json() : null).then(function(body){
+            clearTimeout(timer);
+            resolve(body);
+          });
+        }).then(null, function(e){ clearTimeout(timer); reject(e); });
       });
     }
 
@@ -800,6 +817,17 @@
     }
     function pushRemote(){
       changeSeq++;
+      if(!loaded){
+        // No POST yet: the wait ends in a GET (unless one is running, whose
+        // answer will send the change).
+        if(getting) return;
+        if(pushTimer) clearTimeout(pushTimer);
+        pushTimer = setTimeout(function(){
+          pushTimer = null;
+          loadRemote();
+        }, 500);
+        return;
+      }
       if(inFlight > 0) return; // sent when the running POST ends
       if(pushTimer) clearTimeout(pushTimer);
       pushTimer = setTimeout(function(){
@@ -810,40 +838,88 @@
     // Write-through: cache immediately, sync debounced.
     function save(){ saveLocal(); pushRemote(); }
     // Page is going away: send anything unsent now.
+    // Before the first good GET it sends nothing: a lost last tap is better than
+    // an erased record.
     function flush(){
-      if(changeSeq > sentSeq) send(true);
+      if(loaded && changeSeq > sentSeq) send(true);
     }
 
-    // Render local cache instantly, then reconcile with the server (last-write-wins).
+    function hasPending(){
+      return Object.keys(pending.marks).length > 0 || pending.start !== null || pending.cleared;
+    }
+    // Put the remembered changes on top of the server's record.
+    function applyPending(record){
+      if(pending.cleared) record.checked = {};
+      for(var id in pending.marks){
+        if(pending.marks[id]) record.checked[id] = 1; else delete record.checked[id];
+      }
+      if(pending.start !== null) record.start = pending.start;
+      return record;
+    }
+    function isRecord(r){
+      return !!r && typeof r === "object" && !!r.checked && typeof r.checked === "object" && !Array.isArray(r.checked);
+    }
+
+    function gotRemote(remote){
+      getting = false;
+      var changed = hasPending();
+      state = changed ? applyPending(remote) : remote;
+      resetPending();
+      loaded = true;
+      if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
+      saveLocal();
+      if(changed) send(false);
+      try{ onState(state); }catch(e){}
+    }
+    function failedGet(wasRetry){
+      getting = false;
+      // Changes are waiting for a good GET: try once more soon (the retry
+      // itself does not schedule another; a mark or the page showing again will).
+      if(!wasRetry && hasPending()){
+        if(retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(function(){ retryTimer = null; loadRemote(true); }, RETRY_AFTER);
+      }
+    }
+    // The first GET of this page. After a failure: once more 5 s later if changes
+    // are waiting, then only on the next change or when the page shows again.
+    function loadRemote(isRetry){
+      if(loaded || getting) return;
+      getting = true;
+      request(PROGRESS_URL, { credentials: "same-origin" }, true)
+        .then(function(remote){
+          if(isRecord(remote)) gotRemote(remote); else failedGet(isRetry);
+        }, function(){ failedGet(isRetry); });
+    }
+
+    // Render local cache instantly, then take the server copy (it replaces the
+    // phone copy; changes made meanwhile go on top of it).
     function start(){
       loadLocal();
       onState(state);
-      request(PROGRESS_URL, { credentials: "same-origin" })
-        .then(function(r){ return r.ok ? r.json() : null; })
-        .then(function(remote){
-          if(remote && typeof remote === "object"){
-            state = remote;
-            saveLocal();
-            onState(state);
-          }
-        })
-        .catch(function(){ /* offline — local cache already applied */ });
+      loadRemote();
     }
 
     return {
       start: start,
       flush: flush,
+      // The page became visible: a failed first GET is tried again.
+      pageVisible: function(){
+        if(!loaded && hasPending()) loadRemote();
+      },
       getState: function(){ return state; },
       setMark: function(id, on){
         if(on) state.checked[id] = 1; else delete state.checked[id];
+        if(!loaded) pending.marks[id] = on ? 1 : 0;
         save();
       },
       setStart: function(value){
         state.start = value || "2026-11-02";
+        if(!loaded) pending.start = state.start;
         save();
       },
       clearMarks: function(){
         state.checked = {};
+        if(!loaded){ pending.marks = {}; pending.cleared = true; }
         save();
       }
     };
@@ -861,6 +937,7 @@
   window.addEventListener("pagehide", function(){ sync.flush(); });
   document.addEventListener("visibilitychange", function(){
     if(document.visibilityState === "hidden") sync.flush();
+    else sync.pageVisible();
   });
 
   // Elements are looked up after renderPhases() runs, so .day / li[data-task] exist.

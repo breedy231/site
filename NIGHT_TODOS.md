@@ -12,3 +12,4 @@
 - src/components/games/progressSync.js (runLoad): `.catch` also catches a throw from `onState`/`onStatus` and would count it as a failed load (same shape as before spec 52)
 - src/components/games/progressSync.js (verifyKey): a key typed while the first load is failing is not tested when the load recovers; a wrong key shows up on the first tap (401)
 - src/components/games/GameTracker.jsx:327: tapping the error banner on a failed first load hides it while retries go on; the page then shows an empty "read-only" tracker with no reason
+- public/lang/index.html:755 (loadLocal): a phone copy that is an object without `checked` (e.g. `{}`) is accepted as state, so `setMark` throws on `state.checked[id]` until the server copy replaces it

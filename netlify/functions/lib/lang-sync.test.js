@@ -44,7 +44,14 @@ function fakeServer({
   getFails = false,
   hangs = false,
 }) {
-  const server = { record, posts: [], keepalives: [], gets: 0, signals: [] }
+  const server = {
+    record,
+    posts: [],
+    keepalives: [],
+    gets: 0,
+    signals: [],
+    getFails,
+  }
   server.fetchFn = vi.fn((url, init = {}) => {
     expect(url).toBe("/api/progress?plan=spanish")
     server.signals.push(init.signal)
@@ -64,7 +71,11 @@ function fakeServer({
       })
     }
     server.gets++
-    if (getFails) return Promise.reject(new Error("offline"))
+    if (server.getFails) {
+      return new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("offline")), getDelay),
+      )
+    }
     const snapshot = structuredClone(server.record)
     return new Promise(resolve =>
       setTimeout(() => resolve(reply(snapshot)), getDelay),
@@ -287,8 +298,10 @@ describe("marking", () => {
   })
 
   it("sends the POST as JSON with the login cookie", async () => {
-    const server = fakeServer({ record: {} })
+    const server = fakeServer({ record: { checked: {}, start: "2026-11-02" } })
     const { sync } = make({ server })
+    sync.start()
+    await tick(0)
     sync.setMark("w1a-d0", true)
     await tick(500)
     const [, init] = server.fetchFn.mock.calls.at(-1)
@@ -541,30 +554,30 @@ describe("15 s limit", () => {
   })
 })
 
-// Known faults. Each is `it.fails` with the behaviour we want, so it starts
-// failing loudly (and must become a plain `it`) once the fix lands.
-describe("known faults", () => {
-  // 55: marks made while the page loads
-  it.fails(
-    "a mark made during a slow first load is kept, and does not erase the server's marks",
-    async () => {
-      const server = fakeServer({
-        record: { checked: { "w1a-d0": 1 }, start: "2026-11-02" },
-        getDelay: 2000,
-      })
-      const { sync } = make({ server })
-      sync.start()
-      await tick(100)
-      sync.setMark("w1a-d1", true)
-      await tick(5000)
-      expect(server.posts).toHaveLength(1)
-      const both = { "w1a-d0": 1, "w1a-d1": 1 }
-      expect(server.record.checked).toEqual(both)
-      expect(sync.getState().checked).toEqual(both)
-    },
-  )
+// Marks made while the page is still loading (spec 55).
+describe("marks during the first load", () => {
+  const SERVER = () => ({
+    checked: { "w1a-d0": 1, "w1a-d9": 1 },
+    start: "2026-11-02",
+  })
 
-  it.fails("a mark made 400 ms into an 800 ms load is not lost", async () => {
+  it("a mark made during a slow first load is kept, and does not erase the server's marks", async () => {
+    const server = fakeServer({
+      record: { checked: { "w1a-d0": 1 }, start: "2026-11-02" },
+      getDelay: 2000,
+    })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(100)
+    sync.setMark("w1a-d1", true)
+    await tick(5000)
+    expect(server.posts).toHaveLength(1)
+    const both = { "w1a-d0": 1, "w1a-d1": 1 }
+    expect(server.record.checked).toEqual(both)
+    expect(sync.getState().checked).toEqual(both)
+  })
+
+  it("a mark made 400 ms into an 800 ms load is not lost", async () => {
     const server = fakeServer({
       record: { checked: { "w1a-d0": 1 }, start: "2026-11-02" },
       getDelay: 800,
@@ -579,5 +592,368 @@ describe("known faults", () => {
     expect(server.record.checked).toEqual(both)
     expect(sync.getState().checked).toEqual(both)
     expect(JSON.parse(storage.data[KEY]).checked).toEqual(both)
+  })
+
+  it("shows and saves the mark on the phone at once, and sends nothing before the answer", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 2000 })
+    const { sync, storage, states } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d1", true)
+    expect(sync.getState().checked).toEqual({ "w1a-d1": 1 })
+    expect(JSON.parse(storage.data[KEY]).checked).toEqual({ "w1a-d1": 1 })
+    await tick(1999)
+    expect(server.posts).toHaveLength(0)
+    expect(server.gets).toBe(1)
+    await tick(1)
+    expect(server.posts).toHaveLength(1)
+    expect(states.at(-1).checked).toEqual({
+      "w1a-d0": 1,
+      "w1a-d9": 1,
+      "w1a-d1": 1,
+    })
+    expect(JSON.parse(storage.data[KEY]).checked).toEqual(states.at(-1).checked)
+  })
+
+  it("an un-mark during the load wins over the server's mark", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 1000 })
+    const { sync } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d0", false)
+    await tick(1000)
+    expect(sync.getState().checked).toEqual({ "w1a-d9": 1 })
+    await tick(10)
+    expect(server.posts).toEqual([
+      { checked: { "w1a-d9": 1 }, start: "2026-11-02" },
+    ])
+  })
+
+  it("a mark, an un-mark and a mark again during the load: the last one counts", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 1000 })
+    const { sync } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d1", true)
+    sync.setMark("w1a-d1", false)
+    sync.setMark("w1a-d1", true)
+    sync.setMark("w1a-d9", false)
+    sync.setMark("w1a-d9", true)
+    await tick(1010)
+    expect(server.record.checked).toEqual({
+      "w1a-d0": 1,
+      "w1a-d9": 1,
+      "w1a-d1": 1,
+    })
+  })
+
+  it("clear, then one mark, during the load leaves only that mark", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 1000 })
+    const { sync } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d3", true) // before the clear: dropped
+    sync.clearMarks()
+    sync.setMark("w1a-d1", true)
+    await tick(1010)
+    expect(sync.getState().checked).toEqual({ "w1a-d1": 1 })
+    expect(server.posts).toEqual([
+      { checked: { "w1a-d1": 1 }, start: "2026-11-02" },
+    ])
+  })
+
+  it("a clear alone during the load empties the server's marks and keeps its date", async () => {
+    const server = fakeServer({
+      record: { checked: { "w1a-d0": 1 }, start: "2026-11-16" },
+      getDelay: 1000,
+    })
+    const { sync } = make({ server })
+    sync.start()
+    sync.clearMarks()
+    await tick(1010)
+    expect(server.posts).toEqual([{ checked: {}, start: "2026-11-16" }])
+  })
+
+  it("a date change during the load is kept", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 1000 })
+    const { sync, storage } = make({ server })
+    sync.start()
+    sync.setStart("2026-12-07")
+    await tick(1010)
+    expect(sync.getState()).toEqual({
+      checked: { "w1a-d0": 1, "w1a-d9": 1 },
+      start: "2026-12-07",
+    })
+    expect(server.posts).toEqual([sync.getState()])
+    expect(JSON.parse(storage.data[KEY]).start).toBe("2026-12-07")
+  })
+
+  it("an empty date during the load falls back to the default", async () => {
+    const server = fakeServer({
+      record: { checked: {}, start: "2026-11-16" },
+      getDelay: 1000,
+    })
+    const { sync } = make({ server })
+    sync.start()
+    sync.setStart("")
+    await tick(1010)
+    expect(server.posts).toEqual([{ checked: {}, start: "2026-11-02" }])
+  })
+
+  it("no changes during the load means no POST", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 1000 })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(10000)
+    expect(server.posts).toHaveLength(0)
+    expect(sync.getState().checked).toEqual({ "w1a-d0": 1, "w1a-d9": 1 })
+  })
+
+  it("changes made after the load are not remembered for a second apply", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 100 })
+    const { sync } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d1", true)
+    await tick(110)
+    sync.setMark("w1a-d1", false)
+    await tick(600)
+    expect(server.posts.at(-1).checked).toEqual({ "w1a-d0": 1, "w1a-d9": 1 })
+    expect(server.gets).toBe(1)
+  })
+
+  it("flush during the first load sends nothing", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 1000 })
+    const { sync } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d1", true)
+    sync.flush()
+    expect(server.posts).toHaveLength(0)
+    expect(server.keepalives).toEqual([])
+    await tick(500)
+    sync.flush()
+    expect(server.posts).toHaveLength(0)
+    await tick(500)
+    // the mark goes out once the server copy has arrived
+    expect(server.posts).toHaveLength(1)
+    expect(server.keepalives).toEqual([false])
+  })
+
+  it("flush after a failed first load sends nothing", async () => {
+    const server = fakeServer({ record: SERVER(), getFails: true })
+    const { sync } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d1", true)
+    await tick(10)
+    sync.flush()
+    expect(server.posts).toHaveLength(0)
+  })
+
+  it("never has two GETs at once", async () => {
+    const server = fakeServer({ record: SERVER(), getDelay: 2000 })
+    const { sync } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d1", true)
+    await tick(600)
+    sync.setMark("w1a-d2", true)
+    sync.pageVisible()
+    await tick(10000)
+    expect(server.gets).toBe(1)
+    expect(server.posts).toHaveLength(1)
+  })
+
+  describe("when the first GET fails", () => {
+    it("keeps the marks on screen and on the phone, and sends nothing", async () => {
+      const server = fakeServer({ record: SERVER(), getFails: true })
+      const { sync, storage } = make({ server })
+      sync.start()
+      await tick(100)
+      sync.setMark("w1a-d1", true)
+      expect(sync.getState().checked).toEqual({ "w1a-d1": 1 })
+      expect(JSON.parse(storage.data[KEY]).checked).toEqual({ "w1a-d1": 1 })
+    })
+
+    it("then a mark causes a GET first, then a POST with the server's and the new marks", async () => {
+      const server = fakeServer({ record: SERVER(), getFails: true })
+      const { sync } = make({ server })
+      sync.start()
+      await tick(100)
+      expect(server.gets).toBe(1)
+      server.getFails = false
+      sync.setMark("w1a-d1", true)
+      await tick(499)
+      expect(server.gets).toBe(1)
+      expect(server.posts).toHaveLength(0)
+      await tick(1)
+      expect(server.gets).toBe(2)
+      await tick(10)
+      expect(server.posts).toEqual([
+        {
+          checked: { "w1a-d0": 1, "w1a-d9": 1, "w1a-d1": 1 },
+          start: "2026-11-02",
+        },
+      ])
+      expect(sync.getState().checked).toEqual(server.posts[0].checked)
+    })
+
+    it("and fails again on the next mark: no POST", async () => {
+      const server = fakeServer({ record: SERVER(), getFails: true })
+      const { sync, storage } = make({ server })
+      sync.start()
+      await tick(100)
+      sync.setMark("w1a-d1", true)
+      await tick(500)
+      expect(server.gets).toBe(2)
+      await tick(10000)
+      expect(server.posts).toHaveLength(0)
+      sync.flush()
+      expect(server.posts).toHaveLength(0)
+      expect(JSON.parse(storage.data[KEY]).checked).toEqual({ "w1a-d1": 1 })
+    })
+
+    it("a mark made during a first GET that then fails is sent after the 5 s retry succeeds", async () => {
+      const server = fakeServer({
+        record: SERVER(),
+        getDelay: 1000,
+        getFails: true,
+      })
+      const { sync } = make({ server })
+      sync.start()
+      await tick(300)
+      sync.setMark("w1a-d1", true)
+      await tick(700) // the GET fails at 1000
+      expect(server.gets).toBe(1)
+      server.getFails = false
+      await tick(4999)
+      expect(server.gets).toBe(1)
+      await tick(1) // 5 s after the failure
+      expect(server.gets).toBe(2)
+      await tick(1000)
+      expect(server.posts).toEqual([
+        {
+          checked: { "w1a-d0": 1, "w1a-d9": 1, "w1a-d1": 1 },
+          start: "2026-11-02",
+        },
+      ])
+    })
+
+    it("the 5 s retry happens once; a failed retry waits for a mark or the page showing again", async () => {
+      const server = fakeServer({ record: SERVER(), getFails: true })
+      const { sync } = make({ server })
+      sync.start()
+      sync.setMark("w1a-d1", true)
+      await tick(10) // first GET failed with a change remembered
+      await tick(5000)
+      expect(server.gets).toBe(2)
+      await tick(120000)
+      expect(server.gets).toBe(2)
+      server.getFails = false
+      sync.pageVisible()
+      await tick(10)
+      expect(server.gets).toBe(3)
+      expect(server.posts).toHaveLength(1)
+      expect(server.posts[0].checked).toEqual({
+        "w1a-d0": 1,
+        "w1a-d9": 1,
+        "w1a-d1": 1,
+      })
+    })
+
+    it("tries again each time the page becomes visible, while changes are remembered", async () => {
+      const server = fakeServer({ record: SERVER(), getFails: true })
+      const { sync } = make({ server })
+      sync.start()
+      sync.setMark("w1a-d1", true)
+      await tick(6000)
+      expect(server.gets).toBe(2)
+      sync.pageVisible()
+      await tick(10)
+      expect(server.gets).toBe(3)
+      sync.pageVisible()
+      await tick(10)
+      expect(server.gets).toBe(4)
+      expect(server.posts).toHaveLength(0)
+    })
+
+    it("does not retry on its own when no changes are remembered", async () => {
+      const server = fakeServer({ record: SERVER(), getFails: true })
+      const { sync } = make({ server })
+      sync.start()
+      await tick(60000)
+      sync.pageVisible()
+      await tick(60000)
+      expect(server.gets).toBe(1)
+      expect(server.posts).toHaveLength(0)
+    })
+
+    it("a late mark made after a good load is not sent twice", async () => {
+      const server = fakeServer({ record: SERVER(), getFails: true })
+      const { sync } = make({ server })
+      sync.start()
+      sync.setMark("w1a-d1", true)
+      await tick(10)
+      server.getFails = false
+      await tick(5000)
+      await tick(10)
+      expect(server.posts).toHaveLength(1)
+      await tick(60000)
+      expect(server.posts).toHaveLength(1)
+      expect(server.gets).toBe(2)
+    })
+  })
+
+  it("a GET whose body never arrives fails after 15 s and does not block the next one", async () => {
+    let calls = 0
+    const fetchFn = vi.fn(async (url, init = {}) => {
+      if (init.method === "POST") return reply({ ok: true })
+      calls++
+      if (calls === 1)
+        return { ok: true, status: 200, json: () => new Promise(() => {}) }
+      return reply({ checked: { "w1a-d0": 1 }, start: "2026-11-02" })
+    })
+    const sync = load()({ fetchFn, storage: memoryStorage(), onState() {} })
+    sync.start()
+    sync.setMark("w1a-d1", true)
+    await tick(14999)
+    expect(calls).toBe(1)
+    await tick(1) // 15 s: failed, the 5 s retry is set
+    await tick(5000)
+    expect(calls).toBe(2)
+    await tick(10)
+    expect(sync.getState().checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+    const posts = fetchFn.mock.calls.filter(([, i]) => i?.method === "POST")
+    expect(posts).toHaveLength(1)
+  })
+
+  describe("a server answer that is not a record counts as a failed GET", () => {
+    for (const [name, record] of [
+      ["null", null],
+      ["an empty object", {}],
+      ["an array", []],
+      ["a string", "hi"],
+      ["checked that is not an object", { checked: 5, start: "2026-11-02" }],
+      ["checked that is null", { checked: null }],
+    ]) {
+      it(`${name}: nothing is replaced, nothing is sent`, async () => {
+        const server = fakeServer({ record })
+        const { sync } = make({ server })
+        sync.start()
+        sync.setMark("w1a-d1", true)
+        await tick(10)
+        expect(sync.getState().checked).toEqual({ "w1a-d1": 1 })
+        await tick(10000)
+        expect(server.posts).toHaveLength(0)
+      })
+    }
+
+    it("non-2xx is a failed GET too", async () => {
+      const fetchFn = vi.fn(async () => ({
+        ok: false,
+        status: 500,
+        json: async () => ({ checked: {} }),
+      }))
+      const sync = load()({ fetchFn, storage: memoryStorage(), onState() {} })
+      sync.start()
+      sync.setMark("w1a-d1", true)
+      await tick(20000)
+      expect(
+        fetchFn.mock.calls.every(([, init]) => init.method !== "POST"),
+      ).toBe(true)
+    })
   })
 })
