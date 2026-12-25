@@ -727,6 +727,7 @@
     var fetchFn = options.fetchFn;
     var storage = options.storage;
     var onState = options.onState;
+    var onLoginNeeded = options.onLoginNeeded;
     var STORE_KEY = "spanish-plan-v1";
     var PROGRESS_URL = "/api/progress?plan=spanish";
     var state = { checked: {}, start: "2026-11-02" };
@@ -743,6 +744,9 @@
     var getting = false;    // a GET is running (never two at once)
     var retryTimer = null;  // the one extra try, 5 s after a failed GET
     var RETRY_AFTER = 5000;
+    // The login cookie ran out (401): nothing is sent or fetched until resume().
+    var waiting = false;
+    var UNAUTHORIZED = {};  // what request() gives for a 401 on a GET
     // Changes made on this page since it opened, kept until the server copy has
     // arrived: marks by id (1 on, 0 off), the start date, and whether a clear
     // was made (a clear drops the marks remembered before it).
@@ -778,6 +782,7 @@
         try{ p = fetchFn(url, opts); }catch(e){ clearTimeout(timer); reject(e); return; }
         Promise.resolve(p).then(function(r){
           if(!wantJson){ clearTimeout(timer); resolve(r); return; }
+          if(r.status === 401){ clearTimeout(timer); resolve(UNAUTHORIZED); return; }
           return Promise.resolve(r.ok ? r.json() : null).then(function(body){
             clearTimeout(timer);
             resolve(body);
@@ -788,6 +793,7 @@
 
     // remote sync: one POST at a time (a flush may run beside one), always the whole state.
     function send(keepalive){
+      if(waiting) return;
       if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; }
       sentSeq = changeSeq;
       if(inFlight > 0) overlapped = true;
@@ -804,9 +810,24 @@
         if(inFlight === 0) afterPosts();
       }
       // failed (offline, aborted): nothing shown, nothing retried — local cache keeps the change
-      request(PROGRESS_URL, init).then(ended, ended);
+      request(PROGRESS_URL, init).then(function(r){
+        if(r && r.status === 401) loginNeeded();
+        ended();
+      }, ended);
+    }
+    // A 401: the newest state counts as unsent, timers stop, and the page is asked
+    // for a login once (until resume()).
+    function loginNeeded(){
+      changeSeq++;
+      overlapped = false; // the newest state is sent whole after the login
+      if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; }
+      if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
+      if(waiting) return;
+      waiting = true;
+      try{ if(onLoginNeeded) onLoginNeeded(); }catch(e){}
     }
     function afterPosts(){
+      if(waiting) return;
       if(overlapped){
         // The server has no version check: the older POST may have landed last.
         overlapped = false;
@@ -817,6 +838,7 @@
     }
     function pushRemote(){
       changeSeq++;
+      if(waiting) return; // kept on screen and on the phone; sent after the login
       if(!loaded){
         // No POST yet: the wait ends in a GET (unless one is running, whose
         // answer will send the change).
@@ -873,6 +895,7 @@
     }
     function failedGet(wasRetry){
       getting = false;
+      if(waiting) return;
       // Changes are waiting for a good GET: try once more soon (the retry
       // itself does not schedule another; a mark or the page showing again will).
       if(!wasRetry && hasPending()){
@@ -883,11 +906,12 @@
     // The first GET of this page. After a failure: once more 5 s later if changes
     // are waiting, then only on the next change or when the page shows again.
     function loadRemote(isRetry){
-      if(loaded || getting) return;
+      if(loaded || getting || waiting) return;
       getting = true;
       request(PROGRESS_URL, { credentials: "same-origin" }, true)
         .then(function(remote){
-          if(isRecord(remote)) gotRemote(remote); else failedGet(isRetry);
+          if(remote === UNAUTHORIZED){ getting = false; loginNeeded(); }
+          else if(isRecord(remote)) gotRemote(remote); else failedGet(isRetry);
         }, function(){ failedGet(isRetry); });
     }
 
@@ -905,6 +929,12 @@
       // The page became visible: a failed first GET is tried again.
       pageVisible: function(){
         if(!loaded && hasPending()) loadRemote();
+      },
+      // The page has a login again: send what is unsent, or do the first load.
+      resume: function(){
+        waiting = false;
+        if(!loaded){ loadRemote(); }
+        else if(inFlight === 0 && changeSeq > sentSeq){ send(false); }
       },
       getState: function(){ return state; },
       setMark: function(id, on){
@@ -929,7 +959,8 @@
   var sync = createLangSync({
     fetchFn: function(url, init){ return fetch(url, init); },
     storage: (function(){ try{ return localStorage; }catch(e){ return null; } })(),
-    onState: function(){ applyState(); }
+    onState: function(){ applyState(); },
+    onLoginNeeded: function(){ showGate(); }
   });
 
   // Send unsent marks before the page is frozen or closed. Both events usually
@@ -1048,7 +1079,7 @@
   }
 
   function start(){
-    if(started) return;
+    if(started){ sync.resume(); return; }
     started = true;
     sync.start();
   }

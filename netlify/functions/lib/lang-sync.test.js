@@ -51,11 +51,21 @@ function fakeServer({
     gets: 0,
     signals: [],
     getFails,
+    status: null, // set to 401, 500 ... to answer every request with that status
   }
   server.fetchFn = vi.fn((url, init = {}) => {
     expect(url).toBe("/api/progress?plan=spanish")
     server.signals.push(init.signal)
     if (hangs) return new Promise(() => {})
+    if (server.status) {
+      if (init.method === "POST") server.posts.push(JSON.parse(init.body))
+      else server.gets++
+      return Promise.resolve({
+        ok: false,
+        status: server.status,
+        json: async () => ({ error: "no" }),
+      })
+    }
     if (init.method === "POST") {
       const body = JSON.parse(init.body)
       const n = server.posts.length
@@ -86,12 +96,14 @@ function fakeServer({
 
 function make({ server, storage = memoryStorage() }) {
   const states = []
+  const loginNeeded = vi.fn()
   const sync = load()({
     fetchFn: server.fetchFn,
     storage,
     onState: s => states.push(structuredClone(s)),
+    onLoginNeeded: loginNeeded,
   })
-  return { sync, storage, states }
+  return { sync, storage, states, loginNeeded }
 }
 
 const tick = ms => vi.advanceTimersByTimeAsync(ms)
@@ -954,6 +966,211 @@ describe("marks during the first load", () => {
       expect(
         fetchFn.mock.calls.every(([, init]) => init.method !== "POST"),
       ).toBe(true)
+    })
+  })
+})
+
+describe("expired login (401)", () => {
+  const SERVER = () => ({ checked: { "w1a-d0": 1 }, start: "2026-11-02" })
+
+  it("a 401 on a POST calls onLoginNeeded once", async () => {
+    const server = fakeServer({ record: SERVER() })
+    const { sync, loginNeeded } = make({ server })
+    sync.start()
+    await tick(10)
+    server.status = 401
+    sync.setMark("w1a-d1", true)
+    await tick(600)
+    expect(server.posts).toHaveLength(1)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+  })
+
+  it("two more marks while waiting send nothing and do not call it again", async () => {
+    const server = fakeServer({ record: SERVER() })
+    const { sync, loginNeeded, storage } = make({ server })
+    sync.start()
+    await tick(10)
+    server.status = 401
+    sync.setMark("w1a-d1", true)
+    await tick(600)
+    server.status = null
+    sync.setMark("w1a-d2", true)
+    sync.setMark("w1a-d3", true)
+    await tick(60000)
+    expect(server.posts).toHaveLength(1)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    const marks = { "w1a-d0": 1, "w1a-d1": 1, "w1a-d2": 1, "w1a-d3": 1 }
+    expect(sync.getState().checked).toEqual(marks)
+    expect(JSON.parse(storage.data[KEY]).checked).toEqual(marks)
+  })
+
+  it("flush and a page that shows again send nothing while waiting", async () => {
+    const server = fakeServer({ record: SERVER() })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(10)
+    server.status = 401
+    sync.setMark("w1a-d1", true)
+    await tick(600)
+    server.status = null
+    sync.flush()
+    sync.pageVisible()
+    await tick(60000)
+    expect(server.posts).toHaveLength(1)
+  })
+
+  it("resume() sends one POST with all the marks", async () => {
+    const server = fakeServer({ record: SERVER() })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(10)
+    server.status = 401
+    sync.setMark("w1a-d1", true)
+    await tick(600)
+    sync.setMark("w1a-d2", true)
+    sync.setMark("w1a-d3", true)
+    server.status = null
+    sync.resume()
+    await tick(60000)
+    expect(server.posts).toHaveLength(2)
+    expect(server.record.checked).toEqual({
+      "w1a-d0": 1,
+      "w1a-d1": 1,
+      "w1a-d2": 1,
+      "w1a-d3": 1,
+    })
+  })
+
+  it("a 401 on the first GET, then resume(), loads and applies the marks made meanwhile", async () => {
+    const server = fakeServer({ record: SERVER() })
+    server.status = 401
+    const { sync, loginNeeded } = make({ server })
+    sync.start()
+    await tick(10)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    sync.setMark("w1a-d1", true)
+    await tick(60000)
+    expect(server.gets).toBe(1)
+    expect(server.posts).toHaveLength(0)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    server.status = null
+    sync.resume()
+    await tick(10)
+    await tick(10)
+    expect(sync.getState().checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+    expect(server.posts).toHaveLength(1)
+    expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+  })
+
+  it("a second 401 after resume() calls it again", async () => {
+    const server = fakeServer({ record: SERVER() })
+    const { sync, loginNeeded } = make({ server })
+    sync.start()
+    await tick(10)
+    server.status = 401
+    sync.setMark("w1a-d1", true)
+    await tick(600)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    sync.resume() // still 401
+    await tick(10)
+    expect(server.posts).toHaveLength(2)
+    expect(loginNeeded).toHaveBeenCalledTimes(2)
+    server.status = null
+    sync.resume()
+    await tick(10)
+    expect(server.posts).toHaveLength(3)
+    expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+  })
+
+  it("a 500 does not call it", async () => {
+    const server = fakeServer({ record: SERVER() })
+    const { sync, loginNeeded } = make({ server })
+    sync.start()
+    await tick(10)
+    server.status = 500
+    sync.setMark("w1a-d1", true)
+    await tick(600)
+    expect(server.posts).toHaveLength(1)
+    expect(loginNeeded).not.toHaveBeenCalled()
+    server.status = 413
+    sync.setMark("w1a-d2", true)
+    await tick(600)
+    expect(loginNeeded).not.toHaveBeenCalled()
+  })
+
+  it("a 500 on the first GET does not call it", async () => {
+    const server = fakeServer({ record: SERVER() })
+    server.status = 500
+    const { sync, loginNeeded } = make({ server })
+    sync.start()
+    sync.setMark("w1a-d1", true)
+    await tick(20000)
+    expect(loginNeeded).not.toHaveBeenCalled()
+  })
+
+  it("resume() with nothing unsent sends nothing", async () => {
+    const server = fakeServer({ record: SERVER() })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(10)
+    sync.resume()
+    await tick(60000)
+    expect(server.posts).toHaveLength(0)
+    expect(server.gets).toBe(1)
+  })
+
+  it("a 401 on the first GET with no marks, then resume(), just loads", async () => {
+    const server = fakeServer({ record: SERVER() })
+    server.status = 401
+    const { sync, states } = make({ server })
+    sync.start()
+    await tick(10)
+    server.status = null
+    sync.resume()
+    await tick(10)
+    expect(sync.getState()).toEqual(SERVER())
+    expect(states.at(-1)).toEqual(SERVER())
+    expect(server.posts).toHaveLength(0)
+  })
+
+  it("a 401 on a POST while a newer mark waits for its timer sends nothing more", async () => {
+    const server = fakeServer({ record: SERVER(), postDelays: [300] })
+    const { sync, loginNeeded } = make({ server })
+    sync.start()
+    await tick(10)
+    sync.setMark("w1a-d1", true)
+    await tick(500) // POST sent, in flight
+    server.status = 401 // not used by the in-flight POST; next one gets 401
+    sync.setMark("w1a-d2", true)
+    await tick(60000)
+    // in-flight POST landed, then the follow-up got the 401
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    const count = server.posts.length
+    sync.setMark("w1a-d3", true)
+    await tick(60000)
+    expect(server.posts).toHaveLength(count)
+  })
+
+  it("a flush beside a POST that both got 401 gives one POST after the login", async () => {
+    const server = fakeServer({ record: SERVER(), postDelays: [300] })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(10)
+    sync.setMark("w1a-d1", true)
+    await tick(500) // POST 1 in flight
+    sync.setMark("w1a-d2", true)
+    server.status = 401
+    sync.flush() // POST 2 beside it, gets the 401 at once
+    await tick(1000)
+    expect(server.posts).toHaveLength(2)
+    server.status = null
+    sync.resume()
+    await tick(1000)
+    expect(server.posts).toHaveLength(3)
+    expect(server.record.checked).toEqual({
+      "w1a-d0": 1,
+      "w1a-d1": 1,
+      "w1a-d2": 1,
     })
   })
 })
