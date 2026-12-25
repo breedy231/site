@@ -387,8 +387,6 @@
 <script>
 (function(){
   "use strict";
-  var STORE_KEY = "spanish-plan-v1";
-  var state = { checked: {}, start: "2026-11-02" };
 
   // ---- week content (24 weeks, rendered into the DOM below) ----
   // mode: 'audio' (🎧 earbuds-friendly) | 'screen' (👁 needs a screen)
@@ -720,33 +718,339 @@
   }
   renderPhases();
 
-  // ---- local cache (optimistic / offline layer) ----
-  function loadLocal(){
-    try{
-      var raw = localStorage.getItem(STORE_KEY);
-      if(raw){ var p = JSON.parse(raw); if(p && typeof p === "object"){ state = p; } }
-    }catch(e){ /* storage unavailable — keep in-memory state */ }
-  }
-  function saveLocal(){
-    try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
-  }
+  // ---- load + save (phone copy, then the server copy) ----
+  // The block between the two sync markers is run by
+  // netlify/functions/lib/lang-sync.test.js, so it must not touch the DOM or
+  // any variable outside itself.
+  // sync:begin
+  function createLangSync(options){
+    var fetchFn = options.fetchFn;
+    var storage = options.storage;
+    var onState = options.onState;
+    var onLoginNeeded = options.onLoginNeeded;
+    var STORE_KEY = "spanish-plan-v1";
+    var UNSENT_KEY = "spanish-plan-v1-unsent";
+    var PROGRESS_URL = "/api/progress?plan=spanish";
+    var DEFAULT_START = "2026-11-02";
+    var state = { checked: {}, start: DEFAULT_START };
+    // No answer in 15 s counts as failed. (A POST aborted this way may still land
+    // on the server later; that is fine, the next send puts the list on top again.)
+    var REQUEST_TIMEOUT = 15000;
+    var WAIT = 500;         // debounce before a send
+    var RETRY_AFTER = 5000; // the one extra try after a failed GET
+    var pushTimer = null;
+    var retryTimer = null;
+    // A send is: GET, put the list on top of the server copy, show it, save it on
+    // the phone, then POST the result if the list is not empty. One at a time.
+    var running = false;
+    var loaded = false;     // a GET has succeeded on this page
+    // The login cookie ran out (401): nothing is sent or fetched until resume().
+    var waiting = false;
+    var UNAUTHORIZED = {};  // what request() gives for a 401 on a GET
+    var changeSeq = 0;      // goes up on every change made on this page
+    // A clear made before the first good GET. Kept in memory only: when that GET
+    // succeeds, the server's marks that were not marked again are un-marked too.
+    // If the page is closed first, only the marks the phone knew are cleared (the
+    // list holds a 0 for each), and a mark another device made since is kept.
+    var clearAsked = false;
 
-  // ---- remote sync (Netlify Blobs via /api/progress) ----
-  var pushTimer = null;
-  function pushRemote(){
-    if(pushTimer) clearTimeout(pushTimer);
-    pushTimer = setTimeout(function(){
-      pushTimer = null;
-      fetch("/api/progress?plan=spanish", {
+    // ---- the list of changes not yet sent (phone storage, second key) ----
+    // { marks: { "<id>": 1 | 0 }, start: "YYYY-MM-DD" | null }; 0 is an un-mark.
+    var memList = emptyList(); // last list read or written; used when storage fails
+    var useMem = false;        // a write threw: use memList until a write works
+    function emptyList(){ return { marks: {}, start: null }; }
+    function copyList(l){
+      var c = emptyList();
+      for(var id in l.marks){ c.marks[id] = l.marks[id]; }
+      c.start = l.start;
+      return c;
+    }
+    function listEmpty(l){ return l.start === null && Object.keys(l.marks).length === 0; }
+    function isRealDate(v){
+      if(typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+      var p = v.split("-"), y = +p[0], m = +p[1], d = +p[2];
+      var t = new Date(Date.UTC(y, m - 1, d));
+      return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+    }
+    // Damaged JSON, a wrong shape, a value other than 0 or 1, a bad date: that
+    // entry is ignored. Never throws.
+    function parseList(raw){
+      var list = emptyList();
+      try{
+        var p = raw ? JSON.parse(raw) : null;
+        if(p && typeof p === "object" && !Array.isArray(p)){
+          var marks = p.marks;
+          if(marks && typeof marks === "object" && !Array.isArray(marks)){
+            for(var id in marks){
+              if(Object.prototype.hasOwnProperty.call(marks, id) && (marks[id] === 0 || marks[id] === 1)){
+                list.marks[id] = marks[id];
+              }
+            }
+          }
+          if(isRealDate(p.start)) list.start = p.start;
+        }
+      }catch(e){}
+      return list;
+    }
+    // Read again every time: another tab may have written since.
+    function readList(){
+      if(!useMem && storage){
+        try{ memList = parseList(storage.getItem(UNSENT_KEY)); }catch(e){}
+      }
+      return copyList(memList);
+    }
+    function writeList(list){
+      memList = copyList(list);
+      try{
+        if(!storage) throw new Error("no storage");
+        if(listEmpty(list)) storage.removeItem(UNSENT_KEY);
+        else{
+          var out = { marks: list.marks };
+          if(list.start !== null) out.start = list.start;
+          storage.setItem(UNSENT_KEY, JSON.stringify(out));
+        }
+        useMem = false;
+      }catch(e){ useMem = true; }
+    }
+    // A change made on this page: read the stored list again, change only the
+    // ids concerned, write it.
+    function change(fn){
+      var list = readList();
+      fn(list);
+      writeList(list);
+      changeSeq++;
+    }
+    function hasUnsent(){ return clearAsked || !listEmpty(readList()); }
+
+    // Put the list on top of a record (the server copy, or the phone copy).
+    function applyList(record, list){
+      if(!record.checked || typeof record.checked !== "object" || Array.isArray(record.checked)) record.checked = {};
+      for(var id in list.marks){
+        if(list.marks[id]) record.checked[id] = 1; else delete record.checked[id];
+      }
+      if(list.start !== null) record.start = list.start;
+      return record;
+    }
+    // After a 2xx: drop an entry only if its stored value now equals what the POST
+    // said (1 if the id is in its `checked`, else 0; the date if equal), whichever
+    // tab or visit wrote it. Anything changed since stays for the next send.
+    function markSent(sent){
+      var list = readList(), changed = false;
+      var checked = sent && sent.checked && typeof sent.checked === "object" ? sent.checked : {};
+      for(var id in list.marks){
+        if(list.marks[id] === (checked[id] ? 1 : 0)){ delete list.marks[id]; changed = true; }
+      }
+      if(list.start !== null && sent && list.start === sent.start){ list.start = null; changed = true; }
+      if(changed) writeList(list);
+    }
+
+    // ---- phone copy of the whole state ----
+    function loadLocal(){
+      try{
+        var raw = storage.getItem(STORE_KEY);
+        if(raw){ var p = JSON.parse(raw); if(p && typeof p === "object"){ state = p; } }
+      }catch(e){ /* storage unavailable — keep in-memory state */ }
+    }
+    function saveLocal(){
+      try{ storage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
+    }
+
+    // One request; no answer in 15 s is aborted and counts as failed. With
+    // wantJson the 15 s also cover reading the body, and the result is the parsed
+    // body (null when the answer is not 2xx).
+    function request(url, init, wantJson){
+      return new Promise(function(resolve, reject){
+        var ctl = typeof AbortController === "function" ? new AbortController() : null;
+        var timer = setTimeout(function(){
+          if(ctl){ try{ ctl.abort(); }catch(e){} }
+          reject(new Error("timeout"));
+        }, REQUEST_TIMEOUT);
+        var opts = {};
+        for(var k in init){ opts[k] = init[k]; }
+        if(ctl) opts.signal = ctl.signal;
+        var p;
+        try{ p = fetchFn(url, opts); }catch(e){ clearTimeout(timer); reject(e); return; }
+        Promise.resolve(p).then(function(r){
+          if(!wantJson){ clearTimeout(timer); resolve(r); return; }
+          if(r.status === 401){ clearTimeout(timer); resolve(UNAUTHORIZED); return; }
+          return Promise.resolve(r.ok ? r.json() : null).then(function(body){
+            clearTimeout(timer);
+            resolve(body);
+          });
+        }).then(null, function(e){ clearTimeout(timer); reject(e); });
+      });
+    }
+
+    function isRecord(r){
+      return !!r && typeof r === "object" && !!r.checked && typeof r.checked === "object" && !Array.isArray(r.checked);
+    }
+    function clearTimers(){
+      if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; }
+      if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
+    }
+    // A 401: timers stop and the page is asked for a login once (until resume()).
+    // The marks stay in the list and go out after the login.
+    function loginNeeded(){
+      clearTimers();
+      if(waiting) return;
+      waiting = true;
+      try{ if(onLoginNeeded) onLoginNeeded(); }catch(e){}
+    }
+
+    // ---- sending ----
+    // Accepted: two devices (or tabs) that save between each other's GET and POST
+    // can still overwrite one another; and a POST that landed while the page was
+    // killed before the answer arrived is sent once more on the next visit. A
+    // flush on page exit only starts the send: if the page is frozen between the
+    // GET and the POST, the list on the phone is what saves the marks.
+    function runSend(isRetry, keepalive){
+      if(running || waiting) return;
+      clearTimers();
+      running = true;
+      var seq = changeSeq;
+      var init = { credentials: "same-origin" };
+      if(keepalive) init.keepalive = true;
+      request(PROGRESS_URL, init, true).then(function(remote){
+        if(remote === UNAUTHORIZED){ running = false; loginNeeded(); }
+        else if(isRecord(remote)){
+          try{ gotRemote(remote, keepalive); }catch(e){ running = false; }
+        }else failedGet(isRetry, seq);
+      }, function(){ failedGet(isRetry, seq); });
+    }
+    // A failed GET changes nothing in the list. If something is unsent, try once
+    // more soon (the retry itself does not schedule another; a mark, the page
+    // showing again, or resume() will).
+    function failedGet(isRetry, seq){
+      running = false;
+      if(waiting) return;
+      // A failed retry is the last timed try; a mark made during it starts a send.
+      if(isRetry && changeSeq > seq && hasUnsent()){ schedule(); return; }
+      if(!isRetry && hasUnsent()){
+        retryTimer = setTimeout(function(){ retryTimer = null; runSend(true, false); }, RETRY_AFTER);
+      }
+    }
+    function gotRemote(remote, keepalive){
+      loaded = true;
+      if(clearAsked){
+        clearAsked = false;
+        var l = readList();
+        for(var id in remote.checked){ if(l.marks[id] !== 1) l.marks[id] = 0; }
+        writeList(l);
+      }
+      // The list is read now, not when the GET was sent: marks made meanwhile are in it.
+      var list = readList();
+      var seq = changeSeq;
+      state = applyList(remote, list);
+      saveLocal();
+      try{ onState(state); }catch(e){}
+      if(listEmpty(list)){ running = false; return; }
+      post(keepalive, seq);
+    }
+    function post(keepalive, seq){
+      var json = JSON.stringify(state);
+      var sent = JSON.parse(json);
+      var init = {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify(state)
-      }).catch(function(){ /* offline — local cache keeps the change */ });
-    }, 500);
+        body: json
+      };
+      // keepalive bodies are limited to about 64 KB; over that, a normal request
+      if(keepalive && json.length <= 60000) init.keepalive = true;
+      request(PROGRESS_URL, init).then(function(r){
+        if(r && r.status === 401){ running = false; loginNeeded(); return; }
+        if(r && r.ok) markSent(sent);
+        ended(seq);
+      }, function(){ ended(seq); });
+    }
+    // A failed POST changes nothing in the list and is not retried on a timer. If
+    // the list has entries it did not contain when the send began, the next send
+    // starts after the usual wait.
+    function ended(seq){
+      running = false;
+      if(waiting) return;
+      if(changeSeq > seq && hasUnsent()) schedule();
+    }
+    function schedule(){
+      if(pushTimer) clearTimeout(pushTimer);
+      pushTimer = setTimeout(function(){ pushTimer = null; runSend(false, false); }, WAIT);
+    }
+    function pushRemote(){
+      if(waiting || running) return; // a running send ends by starting the next one
+      if(hasUnsent()) schedule();
+    }
+    // Write-through: cache immediately, sync debounced. The list was written first.
+    function save(){ saveLocal(); pushRemote(); }
+    // Page is going away: start the normal send now (it cancels the wait). Nothing
+    // while a send runs or while a login is needed.
+    function flush(){
+      if(waiting || running) return;
+      if(hasUnsent()) runSend(false, true);
+    }
+
+    // Render the phone copy with the list on top, then take the server copy (it
+    // replaces the phone copy; the list goes on top of it).
+    function start(){
+      loadLocal();
+      applyList(state, readList());
+      onState(state);
+      runSend(false, false);
+    }
+
+    return {
+      start: start,
+      flush: flush,
+      // The page became visible: send what is unsent (a failed send is tried again).
+      pageVisible: function(){
+        if(!running && !waiting && hasUnsent()) runSend(false, false);
+      },
+      // The page has a login again: send what is unsent, or do the first load.
+      resume: function(){
+        waiting = false;
+        if(running) return;
+        if(!loaded || hasUnsent()) runSend(false, false);
+      },
+      getState: function(){ return state; },
+      setMark: function(id, on){
+        if(on) state.checked[id] = 1; else delete state.checked[id];
+        change(function(l){ l.marks[id] = on ? 1 : 0; });
+        save();
+      },
+      setStart: function(value){
+        state.start = value || DEFAULT_START;
+        change(function(l){ if(isRealDate(state.start)) l.start = state.start; });
+        save();
+      },
+      // Stores a 0 for every id marked on screen or in the list, so a clear sent
+      // days later does not wipe marks another device made since.
+      clearMarks: function(){
+        var ids = Object.keys(state.checked);
+        state.checked = {};
+        change(function(l){
+          for(var id in l.marks){ if(l.marks[id] === 1) l.marks[id] = 0; }
+          ids.forEach(function(id){ l.marks[id] = 0; });
+        });
+        if(!loaded) clearAsked = true;
+        save();
+      }
+    };
   }
-  // Write-through: cache immediately, sync debounced.
-  function save(){ saveLocal(); pushRemote(); }
+  // sync:end
+
+  var sync = createLangSync({
+    fetchFn: function(url, init){ return fetch(url, init); },
+    storage: (function(){ try{ return localStorage; }catch(e){ return null; } })(),
+    onState: function(){ applyState(); },
+    onLoginNeeded: function(){ showGate(); }
+  });
+
+  // Start sending unsent marks before the page is frozen or closed. Both events
+  // usually fire together; the second flush finds a send running and does nothing.
+  window.addEventListener("pagehide", function(){ sync.flush(); });
+  document.addEventListener("visibilitychange", function(){
+    if(document.visibilityState === "hidden") sync.flush();
+    else sync.pageVisible();
+  });
 
   // Elements are looked up after renderPhases() runs, so .day / li[data-task] exist.
   var dayBtns = Array.prototype.slice.call(document.querySelectorAll(".day"));
@@ -756,14 +1060,14 @@
   var sessEl = document.getElementById("sessions");
   var startEl = document.getElementById("startDate");
 
-  function anyDay(t){ for(var d=0; d<7; d++){ if(state.checked[t+"-d"+d]) return true; } return false; }
+  function anyDay(t){ for(var d=0; d<7; d++){ if(sync.getState().checked[t+"-d"+d]) return true; } return false; }
   function markTouched(){ tasks.forEach(function(li){ li.classList.toggle("touched", anyDay(li.getAttribute("data-task"))); }); }
 
   function updateProgress(){
-    var sessions = 0, touched = 0;
+    var sessions = 0, touched = 0, checked = sync.getState().checked;
     tasks.forEach(function(li){
       var t = li.getAttribute("data-task"), any = false;
-      for(var d=0; d<7; d++){ if(state.checked[t+"-d"+d]){ sessions++; any = true; } }
+      for(var d=0; d<7; d++){ if(checked[t+"-d"+d]){ sessions++; any = true; } }
       if(any) touched++;
     });
     var pct = tasks.length ? Math.round(touched / tasks.length * 100) : 0;
@@ -777,7 +1081,7 @@
   function fmt(d){ return MONTHS[d.getMonth()] + " " + d.getDate(); }
   function weekIndexOf(taskId){ var m = taskId.match(/^w(\d+)/); return m ? parseInt(m[1],10)-1 : 0; }
   function renderDates(){
-    var base = new Date(state.start + "T00:00:00");
+    var base = new Date(sync.getState().start + "T00:00:00");
     if(isNaN(base.getTime())) return;
     document.querySelectorAll(".week-dates").forEach(function(el){
       var wk = parseInt(el.getAttribute("data-week"), 10);
@@ -797,6 +1101,7 @@
 
   // Reflect the current `state` object into the DOM.
   function applyState(){
+    var state = sync.getState();
     if(!state.checked) state.checked = {};
     startEl.value = state.start || "2026-11-02";
     dayBtns.forEach(function(btn){
@@ -818,20 +1123,20 @@
     btn.addEventListener("click", function(){
       var on = btn.getAttribute("aria-pressed") !== "true";
       btn.setAttribute("aria-pressed", on ? "true" : "false");
-      if(on) state.checked[k] = 1; else delete state.checked[k];
+      sync.setMark(k, on);
       li.classList.toggle("touched", anyDay(t));
-      save(); updateProgress();
+      updateProgress();
     });
   });
   startEl.addEventListener("change", function(){
-    state.start = startEl.value || "2026-11-02";
-    save(); renderDates();
+    sync.setStart(startEl.value);
+    renderDates();
   });
   document.getElementById("resetBtn").addEventListener("click", function(){
     if(!confirm("Clear all day marks?")) return;
-    state.checked = {};
+    sync.clearMarks();   // saves, so the cleared state reaches the server too
     dayBtns.forEach(function(b){ b.setAttribute("aria-pressed", "false"); });
-    markTouched(); save(); updateProgress();   // save() pushes the cleared state to the server too
+    markTouched(); updateProgress();
   });
 
   // ---- password gate + initial hydrate ----
@@ -854,22 +1159,10 @@
     document.body.classList.remove("gated");
   }
 
-  // Render local cache instantly, then reconcile with the server (last-write-wins).
   function start(){
-    if(started) return;
+    if(started){ sync.resume(); return; }
     started = true;
-    loadLocal();
-    applyState();
-    fetch("/api/progress?plan=spanish", { credentials: "same-origin" })
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(remote){
-        if(remote && typeof remote === "object"){
-          state = remote;
-          saveLocal();
-          applyState();
-        }
-      })
-      .catch(function(){ /* offline — local cache already applied */ });
+    sync.start();
   }
 
   gateForm.addEventListener("submit", function(ev){

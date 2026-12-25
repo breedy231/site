@@ -38,15 +38,19 @@ export function loadCustomDecks() {
   }
 }
 
+// Never throws. Returns true if the decks were stored, false if the browser
+// refused (storage full or blocked) so callers can tell the player.
 function saveCustomDecks(decks) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(decks))
+    return true
   } catch {
-    // storage unavailable — deck just isn't persisted
+    return false
   }
 }
 
 // title: string, words: array of already-trimmed, deduped word strings
+// Returns the deck, or null if it could not be stored.
 export function createCustomDeck(title, words) {
   const existing = loadCustomDecks()
   // Two saves in the same millisecond must not share an id (delete and the
@@ -60,14 +64,15 @@ export function createCustomDeck(title, words) {
     words,
     custom: true,
   }
-  saveCustomDecks([...existing, deck])
-  return deck
+  return saveCustomDecks([...existing, deck]) ? deck : null
 }
 
+// Returns the decks really stored afterwards, so a delete that could not be
+// saved doesn't hide a deck that comes back on the next load.
 export function deleteCustomDeck(id) {
   const decks = loadCustomDecks().filter(deck => deck.id !== id)
   saveCustomDecks(decks)
-  return decks
+  return loadCustomDecks()
 }
 
 // Picks a title that doesn't clash (case-insensitively) with any deck in
@@ -86,6 +91,7 @@ export function uniqueDeckTitle(title, decks) {
 
 // Saves a deck received via a share link. Re-opening the same link doesn't
 // pile up copies: an identical deck (same title and words) is returned as-is.
+// `deck` is null if a new deck could not be stored.
 export function importCustomDeck(title, words) {
   const decks = loadCustomDecks()
   const existing = decks.find(

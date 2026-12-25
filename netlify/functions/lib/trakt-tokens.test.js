@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 const store = {
   get: vi.fn(),
@@ -147,6 +155,19 @@ describe("refreshTokens", () => {
     })
   })
 
+  // Trakt swaps the refresh token as soon as it handles the call. Giving up
+  // early could lose the new pair, so this call must have no time limit.
+  it("makes the refresh call without a signal or a timeout", async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
+    onTestFinished(() => timeoutSpy.mockRestore())
+    fetchMock.mockResolvedValue(
+      trakt({ access_token: "na", refresh_token: "nr" }),
+    )
+    await refreshTokens("old-refresh")
+    expect(fetchMock.mock.calls[0][1].signal).toBeUndefined()
+    expect(timeoutSpy).not.toHaveBeenCalled()
+  })
+
   it("uses the GATSBY_-prefixed client credentials as a fallback", async () => {
     vi.stubEnv("TRAKT_CLIENT_ID", "")
     vi.stubEnv("TRAKT_CLIENT_SECRET", "")
@@ -192,6 +213,23 @@ describe("refreshTokens", () => {
   it("throws with the status and writes nothing on a non-OK answer", async () => {
     fetchMock.mockResolvedValue(trakt("invalid_grant", 400))
     await expect(refreshTokens("old")).rejects.toThrow(/400/)
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("keeps the status and the OAuth code, not the reply text", async () => {
+    fetchMock.mockResolvedValue(
+      trakt({ error: "invalid_grant", error_description: "secret-text" }, 400),
+    )
+    const err = await refreshTokens("old").catch(e => e)
+    expect(err.message).toBe("Token refresh failed (400): invalid_grant")
+    expect(err.message).not.toContain("secret-text")
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("gives the status alone for an HTML error page", async () => {
+    fetchMock.mockResolvedValue(trakt("<html>secret-text</html>", 502))
+    const err = await refreshTokens("old").catch(e => e)
+    expect(err.message).toBe("Token refresh failed (502)")
     expect(store.setJSON).not.toHaveBeenCalled()
   })
 

@@ -2,7 +2,11 @@ import PropTypes from "prop-types"
 import { useState } from "react"
 import ChecklistItem from "./ChecklistItem"
 import { kindBadge } from "./kinds"
-import { countDone, isItemDone, steamUnlockAt } from "./selectors"
+import { canAddCustom, countDone, isItemDone, steamUnlockAt } from "./selectors"
+import {
+  MAX_CUSTOM_NAME,
+  MAX_CUSTOM_PER_REGION,
+} from "../../../netlify/functions/lib/progress-limits.js"
 
 const RegionSection = ({
   region,
@@ -33,10 +37,13 @@ const RegionSection = ({
       )
     : items
 
+  const full = !canAddCustom(state.custom, region.id)
+  const addDisabled = !canWrite || full
+
   const submit = e => {
     e.preventDefault()
     const name = draft.trim()
-    if (!name) return
+    if (!name || !canWrite || full) return
     onAddCustom(name)
     setDraft("")
   }
@@ -93,14 +100,19 @@ const RegionSection = ({
             <input
               type="text"
               value={draft}
-              disabled={!canWrite}
+              disabled={addDisabled}
+              maxLength={MAX_CUSTOM_NAME}
               onChange={e => setDraft(e.target.value)}
-              placeholder="Add an item"
+              placeholder={
+                full
+                  ? `List is full (${MAX_CUSTOM_PER_REGION} items)`
+                  : "Add an item"
+              }
               className="min-w-0 flex-1 rounded border border-(--hud-line) bg-transparent px-3 py-2 text-base text-(--hud-text) disabled:opacity-40"
             />
             <button
               type="submit"
-              disabled={!canWrite}
+              disabled={addDisabled}
               className="shrink-0 rounded border border-(--hud-line) px-4 py-2 text-sm disabled:opacity-40"
             >
               Add

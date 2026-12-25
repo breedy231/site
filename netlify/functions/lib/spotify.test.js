@@ -204,6 +204,46 @@ describe("accessToken", () => {
   })
 })
 
+describe("token failures never carry the reply text", () => {
+  const refused = () =>
+    status(
+      400,
+      JSON.stringify({
+        error: "invalid_grant",
+        error_description: "secret-text",
+      }),
+    )
+
+  it("keeps the status and code on a refresh", async () => {
+    storedTokens({ expires_at: 0 })
+    fetchMock.mockResolvedValue(refused())
+    const err = await accessToken().catch(e => e)
+    expect(err.message).toBe(
+      "Spotify token request failed (400): invalid_grant",
+    )
+    expect(err.message).not.toContain("secret-text")
+  })
+
+  it("keeps the status and code on a code exchange", async () => {
+    fetchMock.mockResolvedValue(refused())
+    const err = await exchangeCode(
+      new Request("https://site.example/api/spotify-auth?code=abc"),
+      "abc",
+    ).catch(e => e)
+    expect(err.message).toBe(
+      "Spotify token request failed (400): invalid_grant",
+    )
+    expect(err.message).not.toContain("secret-text")
+  })
+
+  it("gives the status alone for an HTML page", async () => {
+    storedTokens({ expires_at: 0 })
+    fetchMock.mockResolvedValue(status(502, "<html>secret-text</html>"))
+    const err = await accessToken().catch(e => e)
+    expect(err.message).toBe("Spotify token request failed (502)")
+  })
+})
+
 describe("exchangeCode / redirectUri / authorizeUrl", () => {
   const req = new Request("https://site.example/api/spotify-auth?code=abc")
 

@@ -4,6 +4,10 @@
 import { isAuthedForWrite } from "./lib/tracker-key.js"
 import { getTokens, refreshTokens } from "./lib/trakt-tokens.js"
 
+// A missing poster is allowed, so TMDB gets a short limit. Trakt gets longer.
+const TMDB_TIMEOUT_MS = 3000
+const TRAKT_TIMEOUT_MS = 8000
+
 // Read at call time (not module load) so env changes take effect.
 const getTmdbApiKey = () =>
   process.env.TMDB_API_KEY || process.env.GATSBY_TMDB_API_KEY
@@ -26,6 +30,7 @@ async function getTMDBImage(type, id) {
   try {
     const response = await fetch(
       `https://api.themoviedb.org/3/${type}/${id}?api_key=${apiKey}`,
+      { signal: AbortSignal.timeout(TMDB_TIMEOUT_MS) },
     )
     if (!response.ok) return null
 
@@ -42,23 +47,38 @@ async function getTMDBImage(type, id) {
 // Messages written for the public response. Any other error that reaches the
 // outer catch is logged but answered with a fixed message.
 class PublicError extends Error {
-  constructor(message) {
+  constructor(message, status = 500) {
     super(message)
     this.name = "PublicError"
+    this.status = status
   }
 }
 
+// Each signal also covers reading the reply body, so it is passed to fetch and
+// never cleared early. A timeout is a DOMException named "TimeoutError".
 async function fetchHistory(accessToken) {
+  try {
+    return await fetchTraktHistory(accessToken)
+  } catch (error) {
+    if (error?.name === "TimeoutError") {
+      console.error("Trakt history call timed out")
+      throw new PublicError("Trakt did not answer in time", 504)
+    }
+    throw error
+  }
+}
+
+async function fetchTraktHistory(accessToken) {
   const headers = traktHeaders(accessToken)
 
   const [episodesRes, moviesRes] = await Promise.all([
     fetch(
       "https://api.trakt.tv/users/me/history/episodes?limit=3&extended=full",
-      { headers },
+      { headers, signal: AbortSignal.timeout(TRAKT_TIMEOUT_MS) },
     ),
     fetch(
       "https://api.trakt.tv/users/me/history/movies?limit=3&extended=full",
-      { headers },
+      { headers, signal: AbortSignal.timeout(TRAKT_TIMEOUT_MS) },
     ),
   ])
 
@@ -212,7 +232,7 @@ export default async function handler(req) {
             : "Internal server error",
       }),
       {
-        status: 500,
+        status: error instanceof PublicError ? error.status : 500,
         headers: { "Content-Type": "application/json" },
       },
     )

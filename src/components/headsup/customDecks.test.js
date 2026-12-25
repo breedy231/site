@@ -27,6 +27,17 @@ function deck(id, title, words = ["a", "b", "c", "d", "e"]) {
 
 let storage
 
+// Storage that reads what was there but refuses every write (full or blocked).
+function stubReadOnlyStorage(initial) {
+  const map = new Map(initial ? Object.entries(initial) : [])
+  vi.stubGlobal("localStorage", {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem() {
+      throw new Error("quota")
+    },
+  })
+}
+
 function stubStorage(initial) {
   storage = makeStorage(initial)
   vi.stubGlobal("localStorage", storage)
@@ -126,6 +137,12 @@ describe("createCustomDeck", () => {
     expect(() => createCustomDeck("Pub Quiz", ["a"])).not.toThrow()
   })
 
+  it("returns null when the deck could not be stored", () => {
+    stubReadOnlyStorage()
+    expect(createCustomDeck("Pub Quiz", ["a", "b"])).toBeNull()
+    expect(loadCustomDecks()).toEqual([])
+  })
+
   describe("ids in the same millisecond", () => {
     const words = ["a", "b", "c", "d", "e"]
 
@@ -181,6 +198,13 @@ describe("deleteCustomDeck", () => {
     expect(deleteCustomDeck("custom-1")).toEqual([b])
     expect(loadCustomDecks()).toEqual([b])
   })
+
+  it("returns the decks really stored when the delete could not be saved", () => {
+    const a = deck("custom-1", "A")
+    const b = deck("custom-2", "B")
+    stubReadOnlyStorage({ [KEY]: JSON.stringify([a, b]) })
+    expect(deleteCustomDeck("custom-1")).toEqual([a, b])
+  })
 })
 
 describe("uniqueDeckTitle", () => {
@@ -233,6 +257,23 @@ describe("importCustomDeck", () => {
     expect(result.alreadySaved).toBe(false)
     expect(result.deck.title).toBe("Pub Quiz (2)")
     expect(loadCustomDecks()).toHaveLength(2)
+  })
+
+  it("gives deck null when the new deck could not be stored", () => {
+    stubReadOnlyStorage()
+    expect(importCustomDeck("Pub Quiz", words)).toEqual({
+      deck: null,
+      alreadySaved: false,
+    })
+  })
+
+  it("still reports an already saved deck when storage refuses writes", () => {
+    const saved = deck("custom-1", "Pub Quiz", words)
+    stubReadOnlyStorage({ [KEY]: JSON.stringify([saved]) })
+    expect(importCustomDeck("Pub Quiz", words)).toEqual({
+      deck: saved,
+      alreadySaved: true,
+    })
   })
 
   it("does not throw when a corrupt entry is stored", () => {

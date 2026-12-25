@@ -1,4 +1,5 @@
 import PropTypes from "prop-types"
+import { MAX_STAT } from "../../../netlify/functions/lib/progress-limits.js"
 
 const StatFields = ({ stats, values, canWrite, onChange }) => {
   if (!stats.length) return null
@@ -13,6 +14,7 @@ const StatFields = ({ stats, values, canWrite, onChange }) => {
             inputMode="numeric"
             value={values[stat.key] || ""}
             readOnly={!canWrite}
+            maxLength={MAX_STAT}
             onChange={e => onChange(stat.key, e.target.value)}
             className="w-14 rounded border border-(--hud-line) bg-transparent px-2 py-1 text-base text-(--hud-text)"
           />

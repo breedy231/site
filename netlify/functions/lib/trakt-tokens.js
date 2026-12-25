@@ -2,6 +2,7 @@
 // Shared module for Trakt OAuth token storage and refresh via Netlify Blobs
 
 import { getStore } from "@netlify/blobs"
+import { tokenFailureMessage } from "./oauth-error.js"
 
 const STORE_NAME = "trakt-auth"
 const TOKEN_KEY = "tokens"
@@ -49,6 +50,7 @@ export async function getTokens() {
  * Persists new tokens to Blobs immediately (critical — old refresh token is invalidated).
  */
 export async function refreshTokens(currentRefreshToken) {
+  // No timeout: Trakt rotates the token as it handles this call; giving up early could lose the new pair.
   const response = await fetch("https://api.trakt.tv/oauth/token", {
     method: "POST",
     headers: {
@@ -68,8 +70,7 @@ export async function refreshTokens(currentRefreshToken) {
   })
 
   if (!response.ok) {
-    const error = await response.text()
-    throw new Error(`Token refresh failed (${response.status}): ${error}`)
+    throw new Error(await tokenFailureMessage("Token refresh failed", response))
   }
 
   // A 200 that is not a usable token pair must not reach the store: it would

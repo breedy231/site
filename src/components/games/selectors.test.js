@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import {
   PLAYING_WINDOW_DAYS,
+  canAddCustom,
   pickNextUp,
   pickPlayingGame,
   pickWaypoints,
@@ -300,5 +301,30 @@ describe("pickPlayingGame", () => {
     expect(JSON.stringify([games, progress])).toBe(before)
     expect(clock).not.toHaveBeenCalled()
     clock.mockRestore()
+  })
+})
+
+describe("canAddCustom", () => {
+  const list = n =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `c${i}`,
+      kind: "area",
+      name: `Item ${i}`,
+    }))
+
+  it("allows an add at 99 custom items", () => {
+    expect(canAddCustom({ r1: list(99) }, "r1")).toBe(true)
+  })
+  it("refuses at 100 and at 101", () => {
+    expect(canAddCustom({ r1: list(100) }, "r1")).toBe(false)
+    expect(canAddCustom({ r1: list(101) }, "r1")).toBe(false)
+  })
+  it("allows an unknown region, an empty region and missing custom", () => {
+    expect(canAddCustom({ r1: list(100) }, "r2")).toBe(true)
+    expect(canAddCustom({ r1: [] }, "r1")).toBe(true)
+    expect(canAddCustom(undefined, "r1")).toBe(true)
+  })
+  it("counts only the region asked about", () => {
+    expect(canAddCustom({ r1: list(100), r2: list(5) }, "r2")).toBe(true)
   })
 })

@@ -12,6 +12,9 @@ import {
 } from "./lib/trending.js"
 
 const USER_AGENT = "brendanreed-site/1.0"
+// Per day. The signal also covers reading the body, so it is never cleared
+// early. A timeout is a failed day, like any other error.
+const DAY_TIMEOUT_MS = 6000
 
 // Resolves to the day's article array, or null if the day failed to load. An
 // empty array (`articles: []`) is a loaded day; a 200 answer with no article
@@ -22,6 +25,7 @@ async function fetchDay(daysAgo) {
   try {
     const res = await fetch(url, {
       headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+      signal: AbortSignal.timeout(DAY_TIMEOUT_MS),
     })
     if (!res.ok) return null
     const data = await res.json()

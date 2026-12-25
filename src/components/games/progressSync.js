@@ -7,6 +7,10 @@ const SAVE_DEBOUNCE_MS = 300
 // Waits after a failed save that may work later (network, 5xx, 429): the
 // last one repeats for as long as the page is open.
 const RETRY_DELAYS_MS = [5000, 15000, 60000]
+// A failed first load waits the same way.
+const LOAD_RETRY_DELAYS_MS = RETRY_DELAYS_MS
+// A tab shown again loads the record if the last load or save is older than this.
+const REFRESH_AFTER_MS = 30000
 // A load or save with no answer by then is aborted and counts as a network error.
 const REQUEST_TIMEOUT_MS = 15000
 // Browsers refuse `keepalive` when the bodies in flight add up to 64 KB.
@@ -129,6 +133,13 @@ export function createProgressSync({
   let conflicts = 0 // 409s in a row
   let sendTimer = null
   let retryTimer = null
+  // Failed first load: the timer for the next try (null: none is waiting).
+  let loadRetryTimer = null
+  let loadRetryCount = 0
+  let loadError = false // the error text from a failed load is showing
+  let lastSyncAt = 0 // when a load or a save last worked
+  let refreshing = false // a quiet refresh is running
+  let saveStarts = 0 // counts saves that began; a refresh ignores its answer if it moved
 
   const clearTimers = () => {
     clearTimeout(sendTimer)
@@ -158,6 +169,7 @@ export function createProgressSync({
   // Takes `record` (a reply from the server) as the base, with our unconfirmed
   // edits on top.
   const adopt = record => {
+    lastSyncAt = Date.now()
     base = normalize(record)
     baseVersion = versionOf(record)
     refreshView()
@@ -192,6 +204,7 @@ export function createProgressSync({
     if (!writeKey || !loaded) return Promise.resolve()
     if (reloading || (!keepalive && flying.length > 0)) return Promise.resolve()
     wantSend = false
+    saveStarts++
     if (baseVersion === null) return reloadThenSend(keepalive)
     clearTimers()
     keyRejected = false
@@ -263,6 +276,7 @@ export function createProgressSync({
     if (outcome === "ok") {
       confirm()
       retryCount = 0
+      lastSyncAt = Date.now()
       if (result.updatedAt === null) {
         base = req.state
         baseVersion = null
@@ -343,7 +357,9 @@ export function createProgressSync({
     return Promise.resolve()
   }
 
-  const load = () => {
+  // Loads the record for the first time. A failure is retried (see
+  // `scheduleLoadRetry`); the error text stays until a load works.
+  const runLoad = () => {
     const generation = ++loadGeneration
     stopped = false
     return fetchRecord()
@@ -353,12 +369,66 @@ export function createProgressSync({
         baseVersion = versionOf(data)
         refreshView()
         loaded = true
+        lastSyncAt = Date.now()
         onState(state)
-        onStatus("idle")
+        onStatus("idle", loadError ? null : undefined)
+        loadError = false
       })
       .catch(err => {
         if (generation !== loadGeneration) return
+        loadError = true
         onStatus("error", `Could not load progress: ${err.message}`)
+        scheduleLoadRetry()
+      })
+  }
+
+  const scheduleLoadRetry = () => {
+    clearTimeout(loadRetryTimer)
+    const delay =
+      LOAD_RETRY_DELAYS_MS[
+        Math.min(loadRetryCount, LOAD_RETRY_DELAYS_MS.length - 1)
+      ]
+    loadRetryCount++
+    loadRetryTimer = setTimeout(() => {
+      loadRetryTimer = null
+      runLoad()
+    }, delay)
+  }
+
+  const load = () => {
+    clearTimeout(loadRetryTimer)
+    loadRetryTimer = null
+    loadRetryCount = 0
+    return runLoad()
+  }
+
+  // The network or the page came back after a failed first load: try now
+  // instead of waiting. A timer is only waiting while no load is running, so
+  // this never starts a second load.
+  const retryLoadNow = () => {
+    if (loadRetryTimer === null) return Promise.resolve()
+    clearTimeout(loadRetryTimer)
+    loadRetryTimer = null
+    return runLoad()
+  }
+
+  // Loads the record again without a status change, for a tab shown after a
+  // while. The answer goes under any edits made since; it is dropped if a save
+  // started meanwhile (that save carries the newer state) or if it is older
+  // than what we have. A failure is ignored.
+  const refresh = () => {
+    const generation = loadGeneration
+    const startedSaves = saveStarts
+    refreshing = true
+    return fetchRecord()
+      .then(record => {
+        if (generation !== loadGeneration || startedSaves !== saveStarts) return
+        if (isOlder(versionOf(record), baseVersion)) return
+        adopt(record)
+      })
+      .catch(() => {})
+      .then(() => {
+        refreshing = false
       })
   }
 
@@ -401,8 +471,18 @@ export function createProgressSync({
   // The network or the page came back: send unsaved state now, unless a
   // request is running.
   const retryNow = () => {
-    if (!loaded || !getKey() || isBusy() || isClean()) return Promise.resolve()
+    if (!loaded) return retryLoadNow()
+    if (!getKey() || isBusy() || isClean()) return Promise.resolve()
     return send()
+  }
+
+  // The page is shown again: do what `retryNow` does; if nothing is unsent or
+  // running and the last load or save is old, load the record quietly.
+  const becameVisible = () => {
+    if (!loaded || !isClean()) return retryNow()
+    if (isBusy() || refreshing) return Promise.resolve()
+    if (Date.now() - lastSyncAt <= REFRESH_AFTER_MS) return Promise.resolve()
+    return refresh()
   }
 
   // Test the key by writing the current state back, but never before the
@@ -424,6 +504,8 @@ export function createProgressSync({
     stopped = true
     clearTimeout(retryTimer)
     retryTimer = null
+    clearTimeout(loadRetryTimer)
+    loadRetryTimer = null
   }
 
   return {
@@ -431,6 +513,7 @@ export function createProgressSync({
     update,
     flush,
     retryNow,
+    becameVisible,
     verifyKey,
     getState: () => state,
     stop,

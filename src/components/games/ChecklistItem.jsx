@@ -2,6 +2,7 @@ import PropTypes from "prop-types"
 import { useState } from "react"
 import { buildLink } from "./links"
 import { formatUnlockDate } from "./useSteam"
+import { MAX_NOTE } from "../../../netlify/functions/lib/progress-limits.js"
 
 const ChecklistItem = ({
   item,
@@ -103,6 +104,7 @@ const ChecklistItem = ({
               readOnly={!canWrite}
               onChange={e => onNoteChange(e.target.value)}
               placeholder="Notes"
+              maxLength={MAX_NOTE}
               rows={2}
               className="mt-2 w-full rounded border border-(--hud-line) bg-transparent p-2 text-sm text-(--hud-text)"
             />
