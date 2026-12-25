@@ -71,6 +71,8 @@
 - `/games` lists every game; `/games/<slug>` is the tracker (`src/components/games/`).
 - Adding a game = one YAML in `src/content/games/` (schema in `src/content.config.ts`,
   which rejects unknown kinds, duplicate ids, and bad `route` ids).
+- Never rename an item id (saved ticks/notes are keyed by it); add every new id to
+  `src/content/games/saved-ids.json` (`npm test` and CI fail if it disagrees with the YAML).
 - YAML holds the definition only: `regions → items` (`id`, `kind`, `name`, `hint`,
   optional `steam`), optional `kinds` (label + color from `kinds.js`, merged over
   boss/quest/item/area), `notes` (markdown, rendered at build time), `route`.

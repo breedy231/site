@@ -1,6 +1,7 @@
 import { defineCollection, z } from "astro:content"
 import { glob } from "astro/loaders"
-import { KIND_COLOR_NAMES, resolveKinds } from "./components/games/kinds.js"
+import { gameProblems } from "./components/games/gameRules.js"
+import { KIND_COLOR_NAMES } from "./components/games/kinds.js"
 
 const blog = defineCollection({
   loader: glob({ pattern: "**/*.mdx", base: "./blog" }),
@@ -125,45 +126,8 @@ const games = defineCollection({
         .default([]),
     })
     .superRefine((game, ctx) => {
-      const kinds = resolveKinds(game.kinds)
-      const ids = new Set()
-      for (const region of game.regions) {
-        for (const item of region.items) {
-          if (ids.has(item.id)) {
-            ctx.addIssue({
-              code: "custom",
-              message: `Duplicate item id "${item.id}"`,
-            })
-          }
-          ids.add(item.id)
-          if (!Object.hasOwn(kinds, item.kind)) {
-            ctx.addIssue({
-              code: "custom",
-              message: `Item "${item.id}" has unknown kind "${item.kind}"`,
-            })
-          }
-        }
-      }
-      const hudKinds = [
-        game.hud?.inventory?.kind,
-        ...(game.hud?.counters || []).map(c => c.kind),
-        ...(game.hud?.readouts || []).map(c => c.kind),
-      ].filter(Boolean)
-      for (const kind of hudKinds) {
-        if (!Object.hasOwn(kinds, kind)) {
-          ctx.addIssue({
-            code: "custom",
-            message: `hud references unknown kind "${kind}"`,
-          })
-        }
-      }
-      for (const id of game.route) {
-        if (!ids.has(id)) {
-          ctx.addIssue({
-            code: "custom",
-            message: `Route references unknown item "${id}"`,
-          })
-        }
+      for (const message of gameProblems(game)) {
+        ctx.addIssue({ code: "custom", message })
       }
     }),
 })
