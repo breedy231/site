@@ -42,14 +42,18 @@ function fakeServer({
   getDelay = 0,
   postDelays = [0],
   getFails = false,
+  hangs = false,
 }) {
-  const server = { record, posts: [], gets: 0 }
+  const server = { record, posts: [], keepalives: [], gets: 0, signals: [] }
   server.fetchFn = vi.fn((url, init = {}) => {
     expect(url).toBe("/api/progress?plan=spanish")
+    server.signals.push(init.signal)
+    if (hangs) return new Promise(() => {})
     if (init.method === "POST") {
       const body = JSON.parse(init.body)
       const n = server.posts.length
       server.posts.push(body)
+      server.keepalives.push(init.keepalive === true)
       const delay = postDelays[Math.min(n, postDelays.length - 1)]
       return new Promise((resolve, reject) => {
         if (server.postFails) return reject(new Error("offline"))
@@ -329,30 +333,217 @@ describe("marking", () => {
   })
 })
 
+describe("saves in order", () => {
+  it("a slow first POST does not overwrite a later, faster one", async () => {
+    const server = fakeServer({
+      record: { checked: {}, start: "2026-11-02" },
+      postDelays: [5000, 0],
+    })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(0)
+    sync.setMark("w1a-d0", true)
+    await tick(500) // POST 1 is sent, takes 5 s
+    sync.setMark("w1a-d1", true)
+    await tick(500) // POST 2 waits for POST 1
+    expect(server.posts).toHaveLength(1)
+    await tick(10000)
+    expect(server.posts).toHaveLength(2)
+    expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+  })
+
+  it("five marks during one slow POST give one more POST with all of them", async () => {
+    const server = fakeServer({
+      record: { checked: {}, start: "2026-11-02" },
+      postDelays: [3000, 0],
+    })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(0)
+    sync.setMark("w1a-d0", true)
+    await tick(500)
+    expect(server.posts).toHaveLength(1)
+    for (const d of [1, 2, 3, 4, 5]) {
+      sync.setMark(`w1a-d${d}`, true)
+      await tick(100)
+    }
+    expect(server.posts).toHaveLength(1)
+    await tick(5000)
+    expect(server.posts).toHaveLength(2)
+    expect(server.posts[1].checked).toEqual({
+      "w1a-d0": 1,
+      "w1a-d1": 1,
+      "w1a-d2": 1,
+      "w1a-d3": 1,
+      "w1a-d4": 1,
+      "w1a-d5": 1,
+    })
+    await tick(5000)
+    expect(server.posts).toHaveLength(2)
+  })
+
+  it("after a failed POST the next mark sends both marks", async () => {
+    const server = fakeServer({ record: { checked: {}, start: "2026-11-02" } })
+    server.postFails = true
+    const { sync } = make({ server })
+    sync.start()
+    await tick(0)
+    sync.setMark("w1a-d0", true)
+    await tick(500)
+    expect(server.posts).toHaveLength(1)
+    await tick(60000) // nothing is retried
+    expect(server.posts).toHaveLength(1)
+    server.postFails = false
+    sync.setMark("w1a-d1", true)
+    await tick(500)
+    expect(server.posts).toHaveLength(2)
+    expect(server.posts[1].checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+    await tick(10)
+    expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+  })
+})
+
+describe("flush", () => {
+  async function started(opts = {}) {
+    const server = fakeServer({
+      record: { checked: {}, start: "2026-11-02" },
+      ...opts,
+    })
+    const made = make({ server })
+    made.sync.start()
+    await tick(0)
+    return { server, ...made }
+  }
+
+  it("inside the 500 ms sends once with keepalive, and the timer does not send again", async () => {
+    const { server, sync } = await started()
+    sync.setMark("w1a-d0", true)
+    await tick(200)
+    sync.flush()
+    expect(server.posts).toEqual([
+      { checked: { "w1a-d0": 1 }, start: "2026-11-02" },
+    ])
+    expect(server.keepalives).toEqual([true])
+    await tick(5000)
+    expect(server.posts).toHaveLength(1)
+  })
+
+  it("twice sends once", async () => {
+    const { server, sync } = await started({ postDelays: [1000] })
+    sync.setMark("w1a-d0", true)
+    sync.flush()
+    sync.flush()
+    await tick(5000)
+    expect(server.posts).toHaveLength(1)
+  })
+
+  it("with nothing new sends nothing", async () => {
+    const { server, sync } = await started()
+    sync.flush()
+    expect(server.posts).toHaveLength(0)
+    sync.setMark("w1a-d0", true)
+    await tick(500)
+    expect(server.posts).toHaveLength(1)
+    await tick(100)
+    sync.flush()
+    await tick(5000)
+    expect(server.posts).toHaveLength(1)
+  })
+
+  it("normal sends do not use keepalive", async () => {
+    const { server, sync } = await started()
+    sync.setMark("w1a-d0", true)
+    await tick(500)
+    expect(server.keepalives).toEqual([false])
+  })
+
+  it("during a slow POST sends the newer state, and the server ends with the newest when the slow POST lands last", async () => {
+    const { server, sync } = await started({ postDelays: [5000, 0, 0] })
+    sync.setMark("w1a-d0", true)
+    await tick(500) // POST 1 in flight, lands at 5500
+    sync.setMark("w1a-d1", true)
+    sync.flush() // POST 2, keepalive, lands at once
+    expect(server.posts).toHaveLength(2)
+    expect(server.posts[1].checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+    expect(server.keepalives).toEqual([false, true])
+    await tick(10)
+    expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+    await tick(5000) // POST 1 lands last and puts the older state on the server
+    // both ended, the page is alive: the newest is sent once more
+    expect(server.posts).toHaveLength(3)
+    expect(server.keepalives[2]).toBe(false)
+    await tick(10)
+    expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+    await tick(10000)
+    expect(server.posts).toHaveLength(3)
+  })
+
+  it("a mark made after a flush is sent when the flush POST ends", async () => {
+    const { server, sync } = await started({ postDelays: [2000, 0] })
+    sync.setMark("w1a-d0", true)
+    sync.flush()
+    sync.setMark("w1a-d1", true)
+    await tick(1000)
+    expect(server.posts).toHaveLength(1)
+    await tick(2000)
+    expect(server.posts).toHaveLength(2)
+    expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+  })
+})
+
+describe("15 s limit", () => {
+  it("aborts a POST with no answer, and the next mark sends the whole state", async () => {
+    const server = fakeServer({
+      record: { checked: {}, start: "2026-11-02" },
+    })
+    const { sync } = make({ server })
+    sync.start()
+    await tick(0)
+    server.hangPosts = true
+    const realFetch = server.fetchFn.getMockImplementation()
+    server.fetchFn.mockImplementation((url, init = {}) => {
+      if (server.hangPosts && init.method === "POST") {
+        server.posts.push(JSON.parse(init.body))
+        server.signals.push(init.signal)
+        return new Promise(() => {})
+      }
+      return realFetch(url, init)
+    })
+    sync.setMark("w1a-d0", true)
+    await tick(500)
+    const signal = server.signals.at(-1)
+    expect(signal.aborted).toBe(false)
+    sync.setMark("w1a-d1", true) // waits: one POST at a time
+    await tick(14000)
+    expect(server.posts).toHaveLength(1)
+    await tick(1000) // 15 s after the send
+    expect(signal.aborted).toBe(true)
+    // the failed POST ended, so the waiting mark goes out
+    expect(server.posts).toHaveLength(2)
+    expect(server.posts[1].checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
+  })
+
+  it("aborts a GET with no answer and keeps the phone copy", async () => {
+    const storage = memoryStorage({
+      [KEY]: JSON.stringify({ checked: { "w1a-d0": 1 }, start: "2026-11-09" }),
+    })
+    const server = fakeServer({ record: {}, hangs: true })
+    const { sync, states } = make({ server, storage })
+    sync.start()
+    await tick(14999)
+    expect(server.signals[0].aborted).toBe(false)
+    await tick(1)
+    expect(server.signals[0].aborted).toBe(true)
+    expect(states).toHaveLength(1)
+    expect(sync.getState().checked).toEqual({ "w1a-d0": 1 })
+    // sync still works after the failed load
+    sync.setMark("w1a-d1", true)
+  })
+})
+
 // Known faults. Each is `it.fails` with the behaviour we want, so it starts
 // failing loudly (and must become a plain `it`) once the fix lands.
 describe("known faults", () => {
-  // 54: saves in order
-  it.fails(
-    "a slow first POST does not overwrite a later, faster one",
-    async () => {
-      const server = fakeServer({
-        record: { checked: {}, start: "2026-11-02" },
-        postDelays: [5000, 0],
-      })
-      const { sync } = make({ server })
-      sync.start()
-      await tick(0)
-      sync.setMark("w1a-d0", true)
-      await tick(500) // POST 1 is sent, takes 5 s
-      sync.setMark("w1a-d1", true)
-      await tick(500) // POST 2 is sent, lands at once
-      await tick(10000)
-      expect(server.posts).toHaveLength(2)
-      expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
-    },
-  )
-
   // 55: marks made while the page loads
   it.fails(
     "a mark made during a slow first load is kept, and does not erase the server's marks",

@@ -731,6 +731,12 @@
     var PROGRESS_URL = "/api/progress?plan=spanish";
     var state = { checked: {}, start: "2026-11-02" };
     var pushTimer = null;
+    // An aborted POST may still land on the server after a later one; that counts as failed.
+    var REQUEST_TIMEOUT = 15000;
+    var changeSeq = 0;      // goes up on every change
+    var sentSeq = 0;        // changeSeq when the newest POST was sent
+    var inFlight = 0;       // POSTs sent and not yet ended
+    var overlapped = false; // a flush was sent beside another POST
 
     // local cache (optimistic / offline layer)
     function loadLocal(){
@@ -743,27 +749,76 @@
       try{ storage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
     }
 
-    // remote sync: debounced
+    // One request; no answer in 15 s is aborted and counts as failed.
+    function request(url, init){
+      return new Promise(function(resolve, reject){
+        var ctl = typeof AbortController === "function" ? new AbortController() : null;
+        var timer = setTimeout(function(){
+          if(ctl){ try{ ctl.abort(); }catch(e){} }
+          reject(new Error("timeout"));
+        }, REQUEST_TIMEOUT);
+        var opts = {};
+        for(var k in init){ opts[k] = init[k]; }
+        if(ctl) opts.signal = ctl.signal;
+        var p;
+        try{ p = fetchFn(url, opts); }catch(e){ clearTimeout(timer); reject(e); return; }
+        Promise.resolve(p).then(
+          function(r){ clearTimeout(timer); resolve(r); },
+          function(e){ clearTimeout(timer); reject(e); }
+        );
+      });
+    }
+
+    // remote sync: one POST at a time (a flush may run beside one), always the whole state.
+    function send(keepalive){
+      if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; }
+      sentSeq = changeSeq;
+      if(inFlight > 0) overlapped = true;
+      inFlight++;
+      var init = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(state)
+      };
+      if(keepalive) init.keepalive = true;
+      function ended(){
+        inFlight--;
+        if(inFlight === 0) afterPosts();
+      }
+      // failed (offline, aborted): nothing shown, nothing retried — local cache keeps the change
+      request(PROGRESS_URL, init).then(ended, ended);
+    }
+    function afterPosts(){
+      if(overlapped){
+        // The server has no version check: the older POST may have landed last.
+        overlapped = false;
+        send(false);
+      }else if(changeSeq > sentSeq){
+        send(false); // marks made while the last POST ran
+      }
+    }
     function pushRemote(){
+      changeSeq++;
+      if(inFlight > 0) return; // sent when the running POST ends
       if(pushTimer) clearTimeout(pushTimer);
       pushTimer = setTimeout(function(){
         pushTimer = null;
-        fetchFn(PROGRESS_URL, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify(state)
-        }).catch(function(){ /* offline — local cache keeps the change */ });
+        send(false);
       }, 500);
     }
     // Write-through: cache immediately, sync debounced.
     function save(){ saveLocal(); pushRemote(); }
+    // Page is going away: send anything unsent now.
+    function flush(){
+      if(changeSeq > sentSeq) send(true);
+    }
 
     // Render local cache instantly, then reconcile with the server (last-write-wins).
     function start(){
       loadLocal();
       onState(state);
-      fetchFn(PROGRESS_URL, { credentials: "same-origin" })
+      request(PROGRESS_URL, { credentials: "same-origin" })
         .then(function(r){ return r.ok ? r.json() : null; })
         .then(function(remote){
           if(remote && typeof remote === "object"){
@@ -777,6 +832,7 @@
 
     return {
       start: start,
+      flush: flush,
       getState: function(){ return state; },
       setMark: function(id, on){
         if(on) state.checked[id] = 1; else delete state.checked[id];
@@ -798,6 +854,13 @@
     fetchFn: function(url, init){ return fetch(url, init); },
     storage: (function(){ try{ return localStorage; }catch(e){ return null; } })(),
     onState: function(){ applyState(); }
+  });
+
+  // Send unsent marks before the page is frozen or closed. Both events usually
+  // fire together; the second flush finds nothing unsent.
+  window.addEventListener("pagehide", function(){ sync.flush(); });
+  document.addEventListener("visibilitychange", function(){
+    if(document.visibilityState === "hidden") sync.flush();
   });
 
   // Elements are looked up after renderPhases() runs, so .day / li[data-task] exist.
