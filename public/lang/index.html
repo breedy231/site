@@ -387,8 +387,6 @@
 <script>
 (function(){
   "use strict";
-  var STORE_KEY = "spanish-plan-v1";
-  var state = { checked: {}, start: "2026-11-02" };
 
   // ---- week content (24 weeks, rendered into the DOM below) ----
   // mode: 'audio' (🎧 earbuds-friendly) | 'screen' (👁 needs a screen)
@@ -720,33 +718,87 @@
   }
   renderPhases();
 
-  // ---- local cache (optimistic / offline layer) ----
-  function loadLocal(){
-    try{
-      var raw = localStorage.getItem(STORE_KEY);
-      if(raw){ var p = JSON.parse(raw); if(p && typeof p === "object"){ state = p; } }
-    }catch(e){ /* storage unavailable — keep in-memory state */ }
-  }
-  function saveLocal(){
-    try{ localStorage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
-  }
+  // ---- load + save (phone copy, then the server copy) ----
+  // The block between the two sync markers is run by
+  // netlify/functions/lib/lang-sync.test.js, so it must not touch the DOM or
+  // any variable outside itself.
+  // sync:begin
+  function createLangSync(options){
+    var fetchFn = options.fetchFn;
+    var storage = options.storage;
+    var onState = options.onState;
+    var STORE_KEY = "spanish-plan-v1";
+    var PROGRESS_URL = "/api/progress?plan=spanish";
+    var state = { checked: {}, start: "2026-11-02" };
+    var pushTimer = null;
 
-  // ---- remote sync (Netlify Blobs via /api/progress) ----
-  var pushTimer = null;
-  function pushRemote(){
-    if(pushTimer) clearTimeout(pushTimer);
-    pushTimer = setTimeout(function(){
-      pushTimer = null;
-      fetch("/api/progress?plan=spanish", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify(state)
-      }).catch(function(){ /* offline — local cache keeps the change */ });
-    }, 500);
+    // local cache (optimistic / offline layer)
+    function loadLocal(){
+      try{
+        var raw = storage.getItem(STORE_KEY);
+        if(raw){ var p = JSON.parse(raw); if(p && typeof p === "object"){ state = p; } }
+      }catch(e){ /* storage unavailable — keep in-memory state */ }
+    }
+    function saveLocal(){
+      try{ storage.setItem(STORE_KEY, JSON.stringify(state)); }catch(e){}
+    }
+
+    // remote sync: debounced
+    function pushRemote(){
+      if(pushTimer) clearTimeout(pushTimer);
+      pushTimer = setTimeout(function(){
+        pushTimer = null;
+        fetchFn(PROGRESS_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify(state)
+        }).catch(function(){ /* offline — local cache keeps the change */ });
+      }, 500);
+    }
+    // Write-through: cache immediately, sync debounced.
+    function save(){ saveLocal(); pushRemote(); }
+
+    // Render local cache instantly, then reconcile with the server (last-write-wins).
+    function start(){
+      loadLocal();
+      onState(state);
+      fetchFn(PROGRESS_URL, { credentials: "same-origin" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(remote){
+          if(remote && typeof remote === "object"){
+            state = remote;
+            saveLocal();
+            onState(state);
+          }
+        })
+        .catch(function(){ /* offline — local cache already applied */ });
+    }
+
+    return {
+      start: start,
+      getState: function(){ return state; },
+      setMark: function(id, on){
+        if(on) state.checked[id] = 1; else delete state.checked[id];
+        save();
+      },
+      setStart: function(value){
+        state.start = value || "2026-11-02";
+        save();
+      },
+      clearMarks: function(){
+        state.checked = {};
+        save();
+      }
+    };
   }
-  // Write-through: cache immediately, sync debounced.
-  function save(){ saveLocal(); pushRemote(); }
+  // sync:end
+
+  var sync = createLangSync({
+    fetchFn: function(url, init){ return fetch(url, init); },
+    storage: (function(){ try{ return localStorage; }catch(e){ return null; } })(),
+    onState: function(){ applyState(); }
+  });
 
   // Elements are looked up after renderPhases() runs, so .day / li[data-task] exist.
   var dayBtns = Array.prototype.slice.call(document.querySelectorAll(".day"));
@@ -756,14 +808,14 @@
   var sessEl = document.getElementById("sessions");
   var startEl = document.getElementById("startDate");
 
-  function anyDay(t){ for(var d=0; d<7; d++){ if(state.checked[t+"-d"+d]) return true; } return false; }
+  function anyDay(t){ for(var d=0; d<7; d++){ if(sync.getState().checked[t+"-d"+d]) return true; } return false; }
   function markTouched(){ tasks.forEach(function(li){ li.classList.toggle("touched", anyDay(li.getAttribute("data-task"))); }); }
 
   function updateProgress(){
-    var sessions = 0, touched = 0;
+    var sessions = 0, touched = 0, checked = sync.getState().checked;
     tasks.forEach(function(li){
       var t = li.getAttribute("data-task"), any = false;
-      for(var d=0; d<7; d++){ if(state.checked[t+"-d"+d]){ sessions++; any = true; } }
+      for(var d=0; d<7; d++){ if(checked[t+"-d"+d]){ sessions++; any = true; } }
       if(any) touched++;
     });
     var pct = tasks.length ? Math.round(touched / tasks.length * 100) : 0;
@@ -777,7 +829,7 @@
   function fmt(d){ return MONTHS[d.getMonth()] + " " + d.getDate(); }
   function weekIndexOf(taskId){ var m = taskId.match(/^w(\d+)/); return m ? parseInt(m[1],10)-1 : 0; }
   function renderDates(){
-    var base = new Date(state.start + "T00:00:00");
+    var base = new Date(sync.getState().start + "T00:00:00");
     if(isNaN(base.getTime())) return;
     document.querySelectorAll(".week-dates").forEach(function(el){
       var wk = parseInt(el.getAttribute("data-week"), 10);
@@ -797,6 +849,7 @@
 
   // Reflect the current `state` object into the DOM.
   function applyState(){
+    var state = sync.getState();
     if(!state.checked) state.checked = {};
     startEl.value = state.start || "2026-11-02";
     dayBtns.forEach(function(btn){
@@ -818,20 +871,20 @@
     btn.addEventListener("click", function(){
       var on = btn.getAttribute("aria-pressed") !== "true";
       btn.setAttribute("aria-pressed", on ? "true" : "false");
-      if(on) state.checked[k] = 1; else delete state.checked[k];
+      sync.setMark(k, on);
       li.classList.toggle("touched", anyDay(t));
-      save(); updateProgress();
+      updateProgress();
     });
   });
   startEl.addEventListener("change", function(){
-    state.start = startEl.value || "2026-11-02";
-    save(); renderDates();
+    sync.setStart(startEl.value);
+    renderDates();
   });
   document.getElementById("resetBtn").addEventListener("click", function(){
     if(!confirm("Clear all day marks?")) return;
-    state.checked = {};
+    sync.clearMarks();   // saves, so the cleared state reaches the server too
     dayBtns.forEach(function(b){ b.setAttribute("aria-pressed", "false"); });
-    markTouched(); save(); updateProgress();   // save() pushes the cleared state to the server too
+    markTouched(); updateProgress();
   });
 
   // ---- password gate + initial hydrate ----
@@ -854,22 +907,10 @@
     document.body.classList.remove("gated");
   }
 
-  // Render local cache instantly, then reconcile with the server (last-write-wins).
   function start(){
     if(started) return;
     started = true;
-    loadLocal();
-    applyState();
-    fetch("/api/progress?plan=spanish", { credentials: "same-origin" })
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(remote){
-        if(remote && typeof remote === "object"){
-          state = remote;
-          saveLocal();
-          applyState();
-        }
-      })
-      .catch(function(){ /* offline — local cache already applied */ });
+    sync.start();
   }
 
   gateForm.addEventListener("submit", function(ev){
