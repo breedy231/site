@@ -729,32 +729,122 @@
     var onState = options.onState;
     var onLoginNeeded = options.onLoginNeeded;
     var STORE_KEY = "spanish-plan-v1";
+    var UNSENT_KEY = "spanish-plan-v1-unsent";
     var PROGRESS_URL = "/api/progress?plan=spanish";
-    var state = { checked: {}, start: "2026-11-02" };
-    var pushTimer = null;
-    // An aborted POST may still land on the server after a later one; that counts as failed.
+    var DEFAULT_START = "2026-11-02";
+    var state = { checked: {}, start: DEFAULT_START };
+    // No answer in 15 s counts as failed. (A POST aborted this way may still land
+    // on the server later; that is fine, the next send puts the list on top again.)
     var REQUEST_TIMEOUT = 15000;
-    var changeSeq = 0;      // goes up on every change
-    var sentSeq = 0;        // changeSeq when the newest POST was sent
-    var inFlight = 0;       // POSTs sent and not yet ended
-    var overlapped = false; // a flush was sent beside another POST
-    // Until one GET has succeeded on this page nothing is POSTed: the state may be
-    // an old or empty phone copy, and sending it would erase the server's record.
-    var loaded = false;
-    var getting = false;    // a GET is running (never two at once)
-    var retryTimer = null;  // the one extra try, 5 s after a failed GET
-    var RETRY_AFTER = 5000;
+    var WAIT = 500;         // debounce before a send
+    var RETRY_AFTER = 5000; // the one extra try after a failed GET
+    var pushTimer = null;
+    var retryTimer = null;
+    // A send is: GET, put the list on top of the server copy, show it, save it on
+    // the phone, then POST the result if the list is not empty. One at a time.
+    var running = false;
+    var loaded = false;     // a GET has succeeded on this page
     // The login cookie ran out (401): nothing is sent or fetched until resume().
     var waiting = false;
     var UNAUTHORIZED = {};  // what request() gives for a 401 on a GET
-    // Changes made on this page since it opened, kept until the server copy has
-    // arrived: marks by id (1 on, 0 off), the start date, and whether a clear
-    // was made (a clear drops the marks remembered before it).
-    var pending;
-    function resetPending(){ pending = { marks: {}, start: null, cleared: false }; }
-    resetPending();
+    var changeSeq = 0;      // goes up on every change made on this page
+    // A clear made before the first good GET. Kept in memory only: when that GET
+    // succeeds, the server's marks that were not marked again are un-marked too.
+    // If the page is closed first, only the marks the phone knew are cleared (the
+    // list holds a 0 for each), and a mark another device made since is kept.
+    var clearAsked = false;
 
-    // local cache (optimistic / offline layer)
+    // ---- the list of changes not yet sent (phone storage, second key) ----
+    // { marks: { "<id>": 1 | 0 }, start: "YYYY-MM-DD" | null }; 0 is an un-mark.
+    var memList = emptyList(); // last list read or written; used when storage fails
+    var useMem = false;        // a write threw: use memList until a write works
+    function emptyList(){ return { marks: {}, start: null }; }
+    function copyList(l){
+      var c = emptyList();
+      for(var id in l.marks){ c.marks[id] = l.marks[id]; }
+      c.start = l.start;
+      return c;
+    }
+    function listEmpty(l){ return l.start === null && Object.keys(l.marks).length === 0; }
+    function isRealDate(v){
+      if(typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+      var p = v.split("-"), y = +p[0], m = +p[1], d = +p[2];
+      var t = new Date(Date.UTC(y, m - 1, d));
+      return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+    }
+    // Damaged JSON, a wrong shape, a value other than 0 or 1, a bad date: that
+    // entry is ignored. Never throws.
+    function parseList(raw){
+      var list = emptyList();
+      try{
+        var p = raw ? JSON.parse(raw) : null;
+        if(p && typeof p === "object" && !Array.isArray(p)){
+          var marks = p.marks;
+          if(marks && typeof marks === "object" && !Array.isArray(marks)){
+            for(var id in marks){
+              if(Object.prototype.hasOwnProperty.call(marks, id) && (marks[id] === 0 || marks[id] === 1)){
+                list.marks[id] = marks[id];
+              }
+            }
+          }
+          if(isRealDate(p.start)) list.start = p.start;
+        }
+      }catch(e){}
+      return list;
+    }
+    // Read again every time: another tab may have written since.
+    function readList(){
+      if(!useMem && storage){
+        try{ memList = parseList(storage.getItem(UNSENT_KEY)); }catch(e){}
+      }
+      return copyList(memList);
+    }
+    function writeList(list){
+      memList = copyList(list);
+      try{
+        if(!storage) throw new Error("no storage");
+        if(listEmpty(list)) storage.removeItem(UNSENT_KEY);
+        else{
+          var out = { marks: list.marks };
+          if(list.start !== null) out.start = list.start;
+          storage.setItem(UNSENT_KEY, JSON.stringify(out));
+        }
+        useMem = false;
+      }catch(e){ useMem = true; }
+    }
+    // A change made on this page: read the stored list again, change only the
+    // ids concerned, write it.
+    function change(fn){
+      var list = readList();
+      fn(list);
+      writeList(list);
+      changeSeq++;
+    }
+    function hasUnsent(){ return clearAsked || !listEmpty(readList()); }
+
+    // Put the list on top of a record (the server copy, or the phone copy).
+    function applyList(record, list){
+      if(!record.checked || typeof record.checked !== "object" || Array.isArray(record.checked)) record.checked = {};
+      for(var id in list.marks){
+        if(list.marks[id]) record.checked[id] = 1; else delete record.checked[id];
+      }
+      if(list.start !== null) record.start = list.start;
+      return record;
+    }
+    // After a 2xx: drop an entry only if its stored value now equals what the POST
+    // said (1 if the id is in its `checked`, else 0; the date if equal), whichever
+    // tab or visit wrote it. Anything changed since stays for the next send.
+    function markSent(sent){
+      var list = readList(), changed = false;
+      var checked = sent && sent.checked && typeof sent.checked === "object" ? sent.checked : {};
+      for(var id in list.marks){
+        if(list.marks[id] === (checked[id] ? 1 : 0)){ delete list.marks[id]; changed = true; }
+      }
+      if(list.start !== null && sent && list.start === sent.start){ list.start = null; changed = true; }
+      if(changed) writeList(list);
+    }
+
+    // ---- phone copy of the whole state ----
     function loadLocal(){
       try{
         var raw = storage.getItem(STORE_KEY);
@@ -791,165 +881,156 @@
       });
     }
 
-    // remote sync: one POST at a time (a flush may run beside one), always the whole state.
-    function send(keepalive){
-      if(waiting) return;
-      if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; }
-      sentSeq = changeSeq;
-      if(inFlight > 0) overlapped = true;
-      inFlight++;
-      var init = {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify(state)
-      };
-      if(keepalive) init.keepalive = true;
-      function ended(){
-        inFlight--;
-        if(inFlight === 0) afterPosts();
-      }
-      // failed (offline, aborted): nothing shown, nothing retried — local cache keeps the change
-      request(PROGRESS_URL, init).then(function(r){
-        if(r && r.status === 401) loginNeeded();
-        ended();
-      }, ended);
+    function isRecord(r){
+      return !!r && typeof r === "object" && !!r.checked && typeof r.checked === "object" && !Array.isArray(r.checked);
     }
-    // A 401: the newest state counts as unsent, timers stop, and the page is asked
-    // for a login once (until resume()).
-    function loginNeeded(){
-      changeSeq++;
-      overlapped = false; // the newest state is sent whole after the login
+    function clearTimers(){
       if(pushTimer){ clearTimeout(pushTimer); pushTimer = null; }
       if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
+    }
+    // A 401: timers stop and the page is asked for a login once (until resume()).
+    // The marks stay in the list and go out after the login.
+    function loginNeeded(){
+      clearTimers();
       if(waiting) return;
       waiting = true;
       try{ if(onLoginNeeded) onLoginNeeded(); }catch(e){}
     }
-    function afterPosts(){
+
+    // ---- sending ----
+    // Accepted: two devices (or tabs) that save between each other's GET and POST
+    // can still overwrite one another; and a POST that landed while the page was
+    // killed before the answer arrived is sent once more on the next visit. A
+    // flush on page exit only starts the send: if the page is frozen between the
+    // GET and the POST, the list on the phone is what saves the marks.
+    function runSend(isRetry, keepalive){
+      if(running || waiting) return;
+      clearTimers();
+      running = true;
+      var seq = changeSeq;
+      var init = { credentials: "same-origin" };
+      if(keepalive) init.keepalive = true;
+      request(PROGRESS_URL, init, true).then(function(remote){
+        if(remote === UNAUTHORIZED){ running = false; loginNeeded(); }
+        else if(isRecord(remote)){
+          try{ gotRemote(remote, keepalive); }catch(e){ running = false; }
+        }else failedGet(isRetry, seq);
+      }, function(){ failedGet(isRetry, seq); });
+    }
+    // A failed GET changes nothing in the list. If something is unsent, try once
+    // more soon (the retry itself does not schedule another; a mark, the page
+    // showing again, or resume() will).
+    function failedGet(isRetry, seq){
+      running = false;
       if(waiting) return;
-      if(overlapped){
-        // The server has no version check: the older POST may have landed last.
-        overlapped = false;
-        send(false);
-      }else if(changeSeq > sentSeq){
-        send(false); // marks made while the last POST ran
+      // A failed retry is the last timed try; a mark made during it starts a send.
+      if(isRetry && changeSeq > seq && hasUnsent()){ schedule(); return; }
+      if(!isRetry && hasUnsent()){
+        retryTimer = setTimeout(function(){ retryTimer = null; runSend(true, false); }, RETRY_AFTER);
       }
+    }
+    function gotRemote(remote, keepalive){
+      loaded = true;
+      if(clearAsked){
+        clearAsked = false;
+        var l = readList();
+        for(var id in remote.checked){ if(l.marks[id] !== 1) l.marks[id] = 0; }
+        writeList(l);
+      }
+      // The list is read now, not when the GET was sent: marks made meanwhile are in it.
+      var list = readList();
+      var seq = changeSeq;
+      state = applyList(remote, list);
+      saveLocal();
+      try{ onState(state); }catch(e){}
+      if(listEmpty(list)){ running = false; return; }
+      post(keepalive, seq);
+    }
+    function post(keepalive, seq){
+      var json = JSON.stringify(state);
+      var sent = JSON.parse(json);
+      var init = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: json
+      };
+      // keepalive bodies are limited to about 64 KB; over that, a normal request
+      if(keepalive && json.length <= 60000) init.keepalive = true;
+      request(PROGRESS_URL, init).then(function(r){
+        if(r && r.status === 401){ running = false; loginNeeded(); return; }
+        if(r && r.ok) markSent(sent);
+        ended(seq);
+      }, function(){ ended(seq); });
+    }
+    // A failed POST changes nothing in the list and is not retried on a timer. If
+    // the list has entries it did not contain when the send began, the next send
+    // starts after the usual wait.
+    function ended(seq){
+      running = false;
+      if(waiting) return;
+      if(changeSeq > seq && hasUnsent()) schedule();
+    }
+    function schedule(){
+      if(pushTimer) clearTimeout(pushTimer);
+      pushTimer = setTimeout(function(){ pushTimer = null; runSend(false, false); }, WAIT);
     }
     function pushRemote(){
-      changeSeq++;
-      if(waiting) return; // kept on screen and on the phone; sent after the login
-      if(!loaded){
-        // No POST yet: the wait ends in a GET (unless one is running, whose
-        // answer will send the change).
-        if(getting) return;
-        if(pushTimer) clearTimeout(pushTimer);
-        pushTimer = setTimeout(function(){
-          pushTimer = null;
-          loadRemote();
-        }, 500);
-        return;
-      }
-      if(inFlight > 0) return; // sent when the running POST ends
-      if(pushTimer) clearTimeout(pushTimer);
-      pushTimer = setTimeout(function(){
-        pushTimer = null;
-        send(false);
-      }, 500);
+      if(waiting || running) return; // a running send ends by starting the next one
+      if(hasUnsent()) schedule();
     }
-    // Write-through: cache immediately, sync debounced.
+    // Write-through: cache immediately, sync debounced. The list was written first.
     function save(){ saveLocal(); pushRemote(); }
-    // Page is going away: send anything unsent now.
-    // Before the first good GET it sends nothing: a lost last tap is better than
-    // an erased record.
+    // Page is going away: start the normal send now (it cancels the wait). Nothing
+    // while a send runs or while a login is needed.
     function flush(){
-      if(loaded && changeSeq > sentSeq) send(true);
+      if(waiting || running) return;
+      if(hasUnsent()) runSend(false, true);
     }
 
-    function hasPending(){
-      return Object.keys(pending.marks).length > 0 || pending.start !== null || pending.cleared;
-    }
-    // Put the remembered changes on top of the server's record.
-    function applyPending(record){
-      if(pending.cleared) record.checked = {};
-      for(var id in pending.marks){
-        if(pending.marks[id]) record.checked[id] = 1; else delete record.checked[id];
-      }
-      if(pending.start !== null) record.start = pending.start;
-      return record;
-    }
-    function isRecord(r){
-      return !!r && typeof r === "object" && !!r.checked && typeof r.checked === "object" && !Array.isArray(r.checked);
-    }
-
-    function gotRemote(remote){
-      getting = false;
-      var changed = hasPending();
-      state = changed ? applyPending(remote) : remote;
-      resetPending();
-      loaded = true;
-      if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
-      saveLocal();
-      if(changed) send(false);
-      try{ onState(state); }catch(e){}
-    }
-    function failedGet(wasRetry){
-      getting = false;
-      if(waiting) return;
-      // Changes are waiting for a good GET: try once more soon (the retry
-      // itself does not schedule another; a mark or the page showing again will).
-      if(!wasRetry && hasPending()){
-        if(retryTimer) clearTimeout(retryTimer);
-        retryTimer = setTimeout(function(){ retryTimer = null; loadRemote(true); }, RETRY_AFTER);
-      }
-    }
-    // The first GET of this page. After a failure: once more 5 s later if changes
-    // are waiting, then only on the next change or when the page shows again.
-    function loadRemote(isRetry){
-      if(loaded || getting || waiting) return;
-      getting = true;
-      request(PROGRESS_URL, { credentials: "same-origin" }, true)
-        .then(function(remote){
-          if(remote === UNAUTHORIZED){ getting = false; loginNeeded(); }
-          else if(isRecord(remote)) gotRemote(remote); else failedGet(isRetry);
-        }, function(){ failedGet(isRetry); });
-    }
-
-    // Render local cache instantly, then take the server copy (it replaces the
-    // phone copy; changes made meanwhile go on top of it).
+    // Render the phone copy with the list on top, then take the server copy (it
+    // replaces the phone copy; the list goes on top of it).
     function start(){
       loadLocal();
+      applyList(state, readList());
       onState(state);
-      loadRemote();
+      runSend(false, false);
     }
 
     return {
       start: start,
       flush: flush,
-      // The page became visible: a failed first GET is tried again.
+      // The page became visible: send what is unsent (a failed send is tried again).
       pageVisible: function(){
-        if(!loaded && hasPending()) loadRemote();
+        if(!running && !waiting && hasUnsent()) runSend(false, false);
       },
       // The page has a login again: send what is unsent, or do the first load.
       resume: function(){
         waiting = false;
-        if(!loaded){ loadRemote(); }
-        else if(inFlight === 0 && changeSeq > sentSeq){ send(false); }
+        if(running) return;
+        if(!loaded || hasUnsent()) runSend(false, false);
       },
       getState: function(){ return state; },
       setMark: function(id, on){
         if(on) state.checked[id] = 1; else delete state.checked[id];
-        if(!loaded) pending.marks[id] = on ? 1 : 0;
+        change(function(l){ l.marks[id] = on ? 1 : 0; });
         save();
       },
       setStart: function(value){
-        state.start = value || "2026-11-02";
-        if(!loaded) pending.start = state.start;
+        state.start = value || DEFAULT_START;
+        change(function(l){ if(isRealDate(state.start)) l.start = state.start; });
         save();
       },
+      // Stores a 0 for every id marked on screen or in the list, so a clear sent
+      // days later does not wipe marks another device made since.
       clearMarks: function(){
+        var ids = Object.keys(state.checked);
         state.checked = {};
-        if(!loaded){ pending.marks = {}; pending.cleared = true; }
+        change(function(l){
+          for(var id in l.marks){ if(l.marks[id] === 1) l.marks[id] = 0; }
+          ids.forEach(function(id){ l.marks[id] = 0; });
+        });
+        if(!loaded) clearAsked = true;
         save();
       }
     };
@@ -963,8 +1044,8 @@
     onLoginNeeded: function(){ showGate(); }
   });
 
-  // Send unsent marks before the page is frozen or closed. Both events usually
-  // fire together; the second flush finds nothing unsent.
+  // Start sending unsent marks before the page is frozen or closed. Both events
+  // usually fire together; the second flush finds a send running and does nothing.
   window.addEventListener("pagehide", function(){ sync.flush(); });
   document.addEventListener("visibilitychange", function(){
     if(document.visibilityState === "hidden") sync.flush();
