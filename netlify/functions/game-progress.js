@@ -39,6 +39,12 @@ import {
   readStoredForBackup,
   serveBackupAction,
 } from "./lib/progress-backups.js"
+import {
+  MAX_CUSTOM_NAME,
+  MAX_CUSTOM_PER_REGION,
+  MAX_NOTE,
+  MAX_STAT,
+} from "./lib/progress-limits.js"
 
 const STORE_NAME = "game-tracker"
 const MAX_BODY_BYTES = 64 * 1024
@@ -71,7 +77,7 @@ function sanitize(input) {
     for (const [key, v] of Object.entries(input.stats)) {
       if (!ID_RE.test(key)) continue
       if (typeof v !== "string" && !Number.isFinite(v)) continue
-      out.stats[key] = String(v).slice(0, 16)
+      out.stats[key] = String(v).slice(0, MAX_STAT)
     }
   }
 
@@ -86,7 +92,7 @@ function sanitize(input) {
     for (const [id, v] of Object.entries(input.notes)) {
       if (!ID_RE.test(id)) continue
       if (typeof v !== "string" || v.length === 0) continue
-      out.notes[id] = v.slice(0, 2000)
+      out.notes[id] = v.slice(0, MAX_NOTE)
     }
   }
 
@@ -99,13 +105,13 @@ function sanitize(input) {
       if (!ID_RE.test(regionId)) continue
       if (!Array.isArray(list)) continue
       const cleaned = []
-      for (const entry of list.slice(0, 100)) {
+      for (const entry of list.slice(0, MAX_CUSTOM_PER_REGION)) {
         if (!entry || typeof entry !== "object") continue
         const { id, kind, name } = entry
         if (typeof id !== "string" || !ID_RE.test(id)) continue
         if (typeof kind !== "string" || !CUSTOM_KINDS.has(kind)) continue
         if (typeof name !== "string" || name.length === 0) continue
-        cleaned.push({ id, kind, name: name.slice(0, 200) })
+        cleaned.push({ id, kind, name: name.slice(0, MAX_CUSTOM_NAME) })
       }
       if (cleaned.length > 0) out.custom[regionId] = cleaned
     }

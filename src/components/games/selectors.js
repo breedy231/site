@@ -1,3 +1,5 @@
+import { MAX_CUSTOM_PER_REGION } from "../../../netlify/functions/lib/progress-limits.js"
+
 // An item is "done" if it was hand-ticked in the progress blob OR Steam says
 // one of its achievements is unlocked. Steam-derived done flags are never
 // written back to the blob — they're a read-only overlay.
@@ -44,6 +46,11 @@ export const pickNextUp = (items, state, achievements, route = []) => {
   }
   return items.find(undone) || null
 }
+
+// Whether a region can take one more custom item. The server keeps only the
+// first MAX_CUSTOM_PER_REGION and still answers 204, so the page stops there.
+export const canAddCustom = (custom, regionId) =>
+  (custom?.[regionId]?.length ?? 0) < MAX_CUSTOM_PER_REGION
 
 export const flattenItems = (regions, custom = {}) =>
   regions.flatMap(region => [...region.items, ...(custom[region.id] || [])])

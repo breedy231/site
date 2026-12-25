@@ -331,6 +331,30 @@ describe("sanitising", () => {
     expect(out.notes).toEqual({ long: "n".repeat(2000), ok: "hello" })
   })
 
+  it("stores a note, stat and custom name exactly at their limits whole", async () => {
+    const out = await saved({
+      stats: { hp: "1".repeat(16) },
+      notes: { n: "n".repeat(2000) },
+      custom: {
+        r1: [{ id: "c1", kind: "item", name: "q".repeat(200) }],
+      },
+    })
+    expect(out.stats.hp).toBe("1".repeat(16))
+    expect(out.notes.n).toBe("n".repeat(2000))
+    expect(out.custom.r1[0].name).toBe("q".repeat(200))
+  })
+
+  it("stores exactly 100 custom entries in a region whole", async () => {
+    const entries = Array.from({ length: 100 }, (_, i) => ({
+      id: `e${i}`,
+      kind: "item",
+      name: `Entry ${i}`,
+    }))
+    const out = await saved({ custom: { r1: entries } })
+    expect(out.custom.r1).toHaveLength(100)
+    expect(out.custom.r1.at(-1).id).toBe("e99")
+  })
+
   it("keeps a string pin", async () => {
     expect((await saved({ pin: "boss-1" })).pin).toBe("boss-1")
   })

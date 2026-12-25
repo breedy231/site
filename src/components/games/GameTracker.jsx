@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import useProgress from "./useProgress"
 import useSteam, { formatPlaytimeLine } from "./useSteam"
 import {
+  canAddCustom,
   countDone,
   flattenItems,
   isItemDone,
@@ -141,12 +142,14 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
   const onToggleClosed = regionId =>
     update({ type: "closed", id: regionId, value: !state.closed[regionId] })
   const onStatChange = (key, value) => update({ type: "stat", key, value })
-  const onAddCustom = (regionId, name) =>
+  const onAddCustom = (regionId, name) => {
+    if (!canAddCustom(state.custom, regionId)) return
     update({
       type: "addCustom",
       regionId,
       item: { id: `c${Date.now()}`, kind: "area", name },
     })
+  }
 
   const saveKey = e => {
     e.preventDefault()
@@ -224,6 +227,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
           )}
           <AddItemForm
             canWrite={canEdit}
+            full={!canAddCustom(state.custom, region.id)}
             onAdd={name => onAddCustom(region.id, name)}
           />
         </>
