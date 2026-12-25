@@ -429,3 +429,121 @@ describe("handler", () => {
     }
   })
 })
+
+describe("handler time limits", () => {
+  const NOW = new Date("2026-12-06T10:00:00Z")
+  let fetchMock
+  let controllers
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    vi.spyOn(console, "error").mockImplementation(() => {})
+    // AbortSignal.timeout is not driven by fake timers: hand out signals the
+    // test aborts itself, the way a real timeout would.
+    controllers = []
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+      const controller = new AbortController()
+      controller.ms = ms
+      controllers.push(controller)
+      return controller.signal
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const timeOut = n => {
+    for (const controller of controllers.slice(0, n)) {
+      controller.abort(new DOMException("timed out", "TimeoutError"))
+    }
+  }
+  // A reply that never comes: rejects only when its signal aborts.
+  const hang = signal =>
+    new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), {
+        once: true,
+      })
+    })
+  const good = {
+    ok: true,
+    json: async () => ({
+      items: [{ articles: [{ article: "Good_Word", views: 3 }] }],
+    }),
+  }
+  // The first n calls hang, the rest answer. The 14 calls are issued
+  // synchronously in order, so signal i belongs to call i.
+  const hangFirst = n => {
+    let i = 0
+    fetchMock.mockImplementation((url, init) =>
+      i++ < n ? hang(init.signal) : Promise.resolve(good),
+    )
+  }
+  const get = () =>
+    handler(new Request("https://x.test/.netlify/functions/trending"))
+
+  it("gives every day a 6 s signal", async () => {
+    fetchMock.mockResolvedValue(good)
+    await get()
+    expect(controllers.map(c => c.ms)).toEqual(Array(14).fill(6000))
+    expect(fetchMock.mock.calls).toHaveLength(14)
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init.signal).toBeInstanceOf(AbortSignal)
+    }
+  })
+
+  it("answers 200 when one day never answers", async () => {
+    hangFirst(1)
+    const pending = get()
+    timeOut(1)
+    const res = await pending
+    expect(res.status).toBe(200)
+    expect(res.headers.get("Cache-Control")).toContain("s-maxage=21600")
+    expect((await res.json()).words).toEqual(["Good Word"])
+  })
+
+  it("answers 200 when two days never answer (12 loaded)", async () => {
+    hangFirst(2)
+    const pending = get()
+    timeOut(2)
+    expect((await pending).status).toBe(200)
+  })
+
+  it("answers the existing 503 when three days never answer", async () => {
+    hangFirst(3)
+    const pending = get()
+    timeOut(3)
+    const res = await pending
+    expect(res.status).toBe(503)
+    expect(res.headers.get("Cache-Control")).toBe("no-store")
+    expect(await res.json()).toEqual({ message: "Trending data incomplete" })
+  })
+
+  it("covers reading the body, not just the headers", async () => {
+    let i = 0
+    let reading = false
+    fetchMock.mockImplementation((url, init) =>
+      Promise.resolve(
+        i++ === 0
+          ? {
+              ok: true,
+              json: () => {
+                reading = true
+                return hang(init.signal)
+              },
+            }
+          : good,
+      ),
+    )
+    const pending = get()
+    await vi.waitFor(() => expect(reading).toBe(true))
+    timeOut(1)
+    const res = await pending
+    expect(res.status).toBe(200)
+    expect((await res.json()).words).toEqual(["Good Word"])
+  })
+})

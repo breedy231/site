@@ -49,6 +49,7 @@ export async function getTokens() {
  * Persists new tokens to Blobs immediately (critical — old refresh token is invalidated).
  */
 export async function refreshTokens(currentRefreshToken) {
+  // No timeout: Trakt rotates the token as it handles this call; giving up early could lose the new pair.
   const response = await fetch("https://api.trakt.tv/oauth/token", {
     method: "POST",
     headers: {

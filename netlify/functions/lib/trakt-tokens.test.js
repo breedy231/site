@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 const store = {
   get: vi.fn(),
@@ -145,6 +153,19 @@ describe("refreshTokens", () => {
       client_id: "cid",
       client_secret: "csecret",
     })
+  })
+
+  // Trakt swaps the refresh token as soon as it handles the call. Giving up
+  // early could lose the new pair, so this call must have no time limit.
+  it("makes the refresh call without a signal or a timeout", async () => {
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout")
+    onTestFinished(() => timeoutSpy.mockRestore())
+    fetchMock.mockResolvedValue(
+      trakt({ access_token: "na", refresh_token: "nr" }),
+    )
+    await refreshTokens("old-refresh")
+    expect(fetchMock.mock.calls[0][1].signal).toBeUndefined()
+    expect(timeoutSpy).not.toHaveBeenCalled()
   })
 
   it("uses the GATSBY_-prefixed client credentials as a fallback", async () => {

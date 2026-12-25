@@ -127,7 +127,7 @@ function routeFetch({
     if (u.includes("/history/episodes")) return episodes(init)
     if (u.includes("/history/movies")) return movies(init)
     if (u.includes("themoviedb.org")) {
-      return tmdb ? tmdb(u) : json({ poster_path: "/p.jpg" })
+      return tmdb ? tmdb(u, init) : json({ poster_path: "/p.jpg" })
     }
     throw new Error(`unexpected fetch ${u}`)
   })
@@ -567,5 +567,173 @@ describe("history internal errors stay out of the public 500", () => {
     expect(res.status).toBe(500)
     expect((await res.json()).message).toBe("Failed to fetch history (502)")
     expect(console.error).toHaveBeenCalled()
+  })
+})
+
+// ---- Time limits on upstream calls ----
+
+// AbortSignal.timeout is not driven by fake timers, so replace it with signals
+// the test aborts itself, the way a real timeout would.
+function controlTimeouts() {
+  const made = []
+  const controllers = new Map()
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+    const controller = new AbortController()
+    made.push(ms)
+    controllers.set(controller.signal, controller)
+    return controller.signal
+  })
+  return {
+    made,
+    timeOut: signal =>
+      controllers
+        .get(signal)
+        .abort(new DOMException("timed out", "TimeoutError")),
+  }
+}
+
+// A reply that never comes: rejects only when its signal aborts.
+const hang = signal =>
+  new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), {
+      once: true,
+    })
+  })
+
+describe("history time limits", () => {
+  let timeouts
+  beforeEach(() => {
+    vi.stubEnv("TRAKT_CLIENT_ID", "cid")
+    vi.stubEnv("TMDB_API_KEY", "tk")
+    vi.stubEnv("GATSBY_TMDB_API_KEY", "")
+    timeouts = controlTimeouts()
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  const callFor = (calls, part) => calls.find(([u]) => String(u).includes(part))
+
+  it("gives each Trakt call 8 s and each TMDB call 3 s", async () => {
+    routeFetch()
+    await handler(get())
+    expect(timeouts.made.sort()).toEqual([3000, 3000, 8000, 8000])
+    for (const [, init] of traktCalls()) expect(init.signal).toBeDefined()
+    for (const [, init] of tmdbCalls()) expect(init.signal).toBeDefined()
+  })
+
+  it("answers 200 with image: null for a poster that never answers", async () => {
+    routeFetch({
+      tmdb: (u, init) =>
+        u.includes("/tv/")
+          ? hang(init.signal)
+          : json({ poster_path: "/m.jpg" }),
+    })
+    const pending = handler(get())
+    await vi.waitFor(() => expect(tmdbCalls()).toHaveLength(2))
+    timeouts.timeOut(callFor(tmdbCalls(), "/tv/")[1].signal)
+    const res = await pending
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.tv[0].image).toBeNull()
+    expect(body.movies[0].image).toBe("https://image.tmdb.org/t/p/w300/m.jpg")
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it("covers reading the poster body, not just the headers", async () => {
+    routeFetch({
+      tmdb: (u, init) =>
+        u.includes("/tv/")
+          ? { ok: true, json: () => hang(init.signal) }
+          : json({ poster_path: "/m.jpg" }),
+    })
+    const pending = handler(get())
+    await vi.waitFor(() => expect(tmdbCalls()).toHaveLength(2))
+    timeouts.timeOut(callFor(tmdbCalls(), "/tv/")[1].signal)
+    const res = await pending
+    expect(res.status).toBe(200)
+    expect((await res.json()).tv[0].image).toBeNull()
+  })
+
+  it.each(["episodes", "movies"])(
+    "answers 504 with a fixed message when the Trakt %s call never answers",
+    async which => {
+      routeFetch({ [which]: init => hang(init.signal) })
+      const pending = handler(get())
+      await vi.waitFor(() => expect(traktCalls()).toHaveLength(2))
+      timeouts.timeOut(callFor(traktCalls(), `/history/${which}`)[1].signal)
+      const res = await pending
+      expect(res.status).toBe(504)
+      expect(res.headers.get("Content-Type")).toBe("application/json")
+      expect(await res.json()).toEqual({
+        message: "Trakt did not answer in time",
+      })
+      expect(refreshTokens).not.toHaveBeenCalled()
+      expect(tmdbCalls()).toHaveLength(0)
+    },
+  )
+
+  it("covers reading the Trakt body, not just the headers", async () => {
+    routeFetch({
+      episodes: init => ({
+        ok: true,
+        status: 200,
+        json: () => hang(init.signal),
+      }),
+    })
+    const pending = handler(get())
+    await vi.waitFor(() => expect(traktCalls()).toHaveLength(2))
+    timeouts.timeOut(callFor(traktCalls(), "/history/episodes")[1].signal)
+    const res = await pending
+    expect(res.status).toBe(504)
+    expect((await res.json()).message).toBe("Trakt did not answer in time")
+  })
+
+  it("covers reading the body of a failed Trakt reply", async () => {
+    routeFetch({
+      movies: init => ({
+        ok: false,
+        status: 500,
+        headers: new Headers({ "content-type": "text/plain" }),
+        text: () => hang(init.signal),
+      }),
+    })
+    const pending = handler(get())
+    await vi.waitFor(() => expect(traktCalls()).toHaveLength(2))
+    timeouts.timeOut(callFor(traktCalls(), "/history/movies")[1].signal)
+    expect((await pending).status).toBe(504)
+  })
+
+  it("answers 504 when the retry after a refresh never answers", async () => {
+    routeFetch({
+      episodes: init =>
+        init.headers.Authorization === "Bearer old"
+          ? new Response("", { status: 401 })
+          : hang(init.signal),
+      movies: init =>
+        init.headers.Authorization === "Bearer old"
+          ? new Response("", { status: 401 })
+          : json(MOVIES),
+    })
+    const pending = handler(get())
+    await vi.waitFor(() => expect(traktCalls()).toHaveLength(4))
+    const retry = traktCalls().find(
+      ([u, init]) =>
+        String(u).includes("/history/episodes") &&
+        init.headers.Authorization === "Bearer new",
+    )
+    timeouts.timeOut(retry[1].signal)
+    const res = await pending
+    expect(res.status).toBe(504)
+    expect(refreshTokens).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps a non-timeout failure as the generic 500", async () => {
+    routeFetch({
+      episodes: () => {
+        throw new DOMException("gone", "AbortError")
+      },
+    })
+    const res = await handler(get())
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({ message: "Internal server error" })
   })
 })
