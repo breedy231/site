@@ -1287,3 +1287,428 @@ describe("merge with a newer record (spec 51)", () => {
     expect(doneIds(server.record)).toEqual(["godrick", "margit"])
   })
 })
+
+// Spec 52: a failed first load is retried, a tab you come back to is refreshed.
+
+// Makes GET answers follow a script, one entry per GET in call order (later
+// GETs answer at once): "fail" rejects, "hang" never answers, a number is how
+// many ms an answer takes. The answer is the record as it was when the GET
+// started, like a real request. PUTs go to the fake server unchanged.
+function scriptGets(server, script) {
+  const real = server.fetchFn.getMockImplementation()
+  let n = 0
+  server.fetchFn.mockImplementation((url, init) => {
+    if (init?.method) return real(url, init)
+    const step = script[n++] ?? 0
+    const snapshot = server.record
+    if (step === "hang") return new Promise(() => {})
+    return new Promise((resolve, reject) => {
+      const answer = () =>
+        step === "fail"
+          ? reject(new Error("offline"))
+          : resolve(reply(200, snapshot))
+      if (step === "fail" || step === 0) answer()
+      else setTimeout(answer, step)
+    })
+  })
+}
+
+const getCount = server =>
+  server.fetchFn.mock.calls.filter(call => !call[1]?.method).length
+
+describe("failed first load (spec 52)", () => {
+  const LOAD_ERROR = "Could not load progress: offline"
+
+  it("retries after 5 s, then 15 s, and clears the error when a load works", async () => {
+    const server = makeServer({ done: { margit: true } })
+    scriptGets(server, ["fail", "fail"])
+    const { sync, events } = setup(server)
+    await sync.load()
+    expect(lastStatus(events)).toEqual(["error", LOAD_ERROR])
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(getCount(server)).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getCount(server)).toBe(2)
+    expect(lastStatus(events)).toEqual(["error", LOAD_ERROR])
+    expect(events.states).toEqual([])
+    await vi.advanceTimersByTimeAsync(14999)
+    expect(getCount(server)).toBe(2)
+    expect(lastStatus(events)).toEqual(["error", LOAD_ERROR])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getCount(server)).toBe(3)
+    expect(lastStatus(events)).toEqual(["idle", null])
+    expect(doneIds(sync.getState())).toEqual(["margit"])
+    expect(events.states).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(200000)
+    expect(getCount(server)).toBe(3)
+  })
+
+  it("then keeps trying every 60 s", async () => {
+    const server = makeServer({})
+    scriptGets(server, ["fail", "fail", "fail", "fail", "fail"])
+    const { sync } = setup(server)
+    await sync.load()
+    await vi.advanceTimersByTimeAsync(5000 + 15000) // gets 2 and 3
+    expect(getCount(server)).toBe(3)
+    await vi.advanceTimersByTimeAsync(59999)
+    expect(getCount(server)).toBe(3)
+    await vi.advanceTimersByTimeAsync(1) // get 4
+    expect(getCount(server)).toBe(4)
+    await vi.advanceTimersByTimeAsync(60000) // get 5
+    expect(getCount(server)).toBe(5)
+    await vi.advanceTimersByTimeAsync(60000) // get 6 works
+    expect(getCount(server)).toBe(6)
+    await vi.advanceTimersByTimeAsync(200000)
+    expect(getCount(server)).toBe(6)
+  })
+
+  it("a load that times out is retried too", async () => {
+    const server = makeServer({ done: { margit: true } })
+    scriptGets(server, ["hang"])
+    const { sync, events } = setup(server)
+    sync.load()
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(lastStatus(events)).toEqual([
+      "error",
+      "Could not load progress: timed out",
+    ])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(lastStatus(events)).toEqual(["idle", null])
+    expect(doneIds(sync.getState())).toEqual(["margit"])
+  })
+
+  it("an online event between delays loads once and cancels the timer", async () => {
+    const server = makeServer({ done: { margit: true } })
+    scriptGets(server, ["fail"])
+    const { sync, events } = setup(server)
+    await sync.load()
+    await vi.advanceTimersByTimeAsync(1000)
+    await sync.retryNow()
+    expect(getCount(server)).toBe(2)
+    expect(lastStatus(events)).toEqual(["idle", null])
+    await vi.advanceTimersByTimeAsync(200000)
+    expect(getCount(server)).toBe(2)
+  })
+
+  it("the page becoming visible loads at once too", async () => {
+    const server = makeServer({ done: { margit: true } })
+    scriptGets(server, ["fail"])
+    const { sync, events } = setup(server)
+    await sync.load()
+    await vi.advanceTimersByTimeAsync(1000)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(2)
+    expect(lastStatus(events)).toEqual(["idle", null])
+    await vi.advanceTimersByTimeAsync(200000)
+    expect(getCount(server)).toBe(2)
+  })
+
+  it("never runs two loads at once", async () => {
+    const server = makeServer({})
+    scriptGets(server, ["fail", 3000])
+    const { sync } = setup(server)
+    await sync.load()
+    await vi.advanceTimersByTimeAsync(5000) // retry starts, takes 3 s
+    expect(getCount(server)).toBe(2)
+    await sync.retryNow()
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(2)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(getCount(server)).toBe(2)
+  })
+
+  it("an online event during the first load starts no second load", async () => {
+    const server = makeServer({})
+    scriptGets(server, [3000])
+    const { sync } = setup(server)
+    const loading = sync.load()
+    await sync.retryNow()
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    await loading
+    expect(getCount(server)).toBe(1)
+  })
+
+  it("a failed retry after an online event goes on to the next delay", async () => {
+    const server = makeServer({})
+    scriptGets(server, ["fail", "fail"])
+    const { sync } = setup(server)
+    await sync.load()
+    await sync.retryNow() // fails again
+    expect(getCount(server)).toBe(2)
+    await vi.advanceTimersByTimeAsync(14999)
+    expect(getCount(server)).toBe(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getCount(server)).toBe(3)
+  })
+
+  it("stop() cancels the timer", async () => {
+    const server = makeServer({})
+    scriptGets(server, ["fail"])
+    const { sync } = setup(server)
+    await sync.load()
+    sync.stop()
+    await vi.advanceTimersByTimeAsync(200000)
+    await sync.retryNow()
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(1)
+  })
+
+  it("stop() during a retry ignores its answer and plans no more", async () => {
+    const server = makeServer({ done: { margit: true } })
+    scriptGets(server, ["fail", 1000, "fail"])
+    const { sync, events } = setup(server)
+    await sync.load()
+    await vi.advanceTimersByTimeAsync(5000)
+    sync.stop()
+    await vi.advanceTimersByTimeAsync(200000)
+    expect(getCount(server)).toBe(2)
+    expect(events.states).toEqual([])
+  })
+
+  it("a tick before the load works is dropped here (the page hides the controls then); after it they save", async () => {
+    const server = makeServer({})
+    scriptGets(server, ["fail"])
+    const { sync } = setup(server)
+    await sync.load()
+    sync.update(tick("margit"))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(server.puts).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(5000)
+    sync.update(tick("godrick"))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(doneIds(server.record)).toEqual(["godrick"])
+  })
+
+  it("a first load that works leaves the error text alone", async () => {
+    const server = makeServer({})
+    const { sync, events } = setup(server)
+    await sync.load()
+    expect(events.statuses).toEqual([["idle", undefined]])
+  })
+})
+
+describe("refresh on coming back (spec 52)", () => {
+  const loaded = async (server, opts) => {
+    const ctx = setup(server, opts)
+    await ctx.sync.load()
+    return ctx
+  }
+  const other = ids => ({ done: Object.fromEntries(ids.map(id => [id, true])) })
+
+  it("after 31 s shows the other device's tick, without a status change", async () => {
+    const server = makeServer({})
+    const { sync, events } = await loaded(server)
+    const statusCount = events.statuses.length
+    server.change(other(["godrick"]))
+    await vi.advanceTimersByTimeAsync(31000)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(2)
+    expect(doneIds(sync.getState())).toEqual(["godrick"])
+    expect(events.states).toHaveLength(2)
+    expect(events.statuses).toHaveLength(statusCount)
+    // it is the new base: a save goes out with the new version
+    sync.update(tick("margit"))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(server.puts).toHaveLength(1)
+    expect(doneIds(server.record)).toEqual(["godrick", "margit"])
+  })
+
+  it("does nothing after 10 s, or at exactly 30 s", async () => {
+    const server = makeServer({})
+    const { sync } = await loaded(server)
+    server.change(other(["godrick"]))
+    await vi.advanceTimersByTimeAsync(10000)
+    await sync.becameVisible()
+    await vi.advanceTimersByTimeAsync(20000)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(1)
+    expect(doneIds(sync.getState())).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(2)
+    expect(doneIds(sync.getState())).toEqual(["godrick"])
+  })
+
+  it("a refresh or a save starts the 30 s count again", async () => {
+    const server = makeServer({})
+    const { sync } = await loaded(server)
+    await vi.advanceTimersByTimeAsync(31000)
+    await sync.becameVisible() // refresh
+    await vi.advanceTimersByTimeAsync(20000)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(2)
+    sync.update(tick("margit"))
+    await vi.advanceTimersByTimeAsync(300) // save
+    await vi.advanceTimersByTimeAsync(25000)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(2)
+    await vi.advanceTimersByTimeAsync(6000)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(3)
+  })
+
+  it("works without a key (read-only page)", async () => {
+    const server = makeServer({})
+    const { sync } = await loaded(server, { key: null })
+    server.change(other(["godrick"]))
+    await vi.advanceTimersByTimeAsync(31000)
+    await sync.becameVisible()
+    expect(doneIds(sync.getState())).toEqual(["godrick"])
+  })
+
+  it("with unsent edits it sends and does not load", async () => {
+    const server = makeServer({}, { failures: [500] })
+    const { sync } = await loaded(server)
+    sync.update(tick("margit"))
+    await vi.advanceTimersByTimeAsync(300) // fails, retry waits 5 s
+    await vi.advanceTimersByTimeAsync(31000 - 300)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(server.puts).toHaveLength(2) // the 5 s retry has worked already
+    sync.update(tick("godrick"))
+    await sync.becameVisible() // edit waiting for its debounce
+    expect(server.puts).toHaveLength(3)
+    expect(getCount(server)).toBe(1)
+    expect(doneIds(server.record)).toEqual(["godrick", "margit"])
+  })
+
+  it("does not load while a save is in flight", async () => {
+    const server = makeServer({}, { delays: [2000] })
+    const { sync } = await loaded(server)
+    await vi.advanceTimersByTimeAsync(31000)
+    sync.update(tick("margit"))
+    await vi.advanceTimersByTimeAsync(300) // PUT in flight
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(1)
+  })
+
+  it("does not start a second refresh while one runs", async () => {
+    const server = makeServer({})
+    const { sync } = await loaded(server)
+    scriptGets(server, [5000])
+    await vi.advanceTimersByTimeAsync(31000)
+    sync.becameVisible()
+    sync.becameVisible()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(getCount(server)).toBe(2)
+  })
+
+  it("keeps an edit made during a slow refresh and saves it", async () => {
+    const server = makeServer({})
+    const { sync } = await loaded(server)
+    server.change(other(["godrick"]))
+    scriptGets(server, [200])
+    await vi.advanceTimersByTimeAsync(31000)
+    sync.becameVisible()
+    await vi.advanceTimersByTimeAsync(50)
+    sync.update(tick("margit")) // its save would start at +350
+    expect(doneIds(sync.getState())).toEqual(["margit"])
+    await vi.advanceTimersByTimeAsync(150) // answer lands
+    expect(doneIds(sync.getState())).toEqual(["godrick", "margit"])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(server.puts).toHaveLength(1)
+    expect(doneIds(server.record)).toEqual(["godrick", "margit"])
+  })
+
+  it("a save that starts during a refresh makes its answer ignored", async () => {
+    const server = makeServer({})
+    const { sync, events } = await loaded(server)
+    scriptGets(server, [2000]) // answers with the record as it is now (empty)
+    await vi.advanceTimersByTimeAsync(31000)
+    sync.becameVisible()
+    sync.update(tick("margit"))
+    await vi.advanceTimersByTimeAsync(300) // save starts and lands
+    expect(doneIds(server.record)).toEqual(["margit"])
+    await vi.advanceTimersByTimeAsync(2000) // old answer arrives
+    expect(doneIds(sync.getState())).toEqual(["margit"])
+    expect(lastStatus(events)).toEqual(["saved", null])
+    // the next save is based on the saved version, so it is accepted
+    sync.update(tick("godrick"))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(server.puts).toHaveLength(2)
+    expect(doneIds(server.record)).toEqual(["godrick", "margit"])
+    expect(events.statuses.some(([s]) => s === "error")).toBe(false)
+  })
+
+  it("an answer after a save started and finished does not undo it", async () => {
+    const server = makeServer({ done: { margit: true } })
+    const { sync } = await loaded(server)
+    scriptGets(server, [5000])
+    await vi.advanceTimersByTimeAsync(31000)
+    sync.becameVisible()
+    sync.update({ type: "done", id: "margit", value: false })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(doneIds(server.record)).toEqual([])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(doneIds(sync.getState())).toEqual([])
+  })
+
+  it("a failed refresh changes nothing", async () => {
+    const server = makeServer({ done: { margit: true } })
+    const { sync, events } = await loaded(server)
+    scriptGets(server, ["fail"])
+    const statuses = events.statuses.length
+    const states = events.states.length
+    await vi.advanceTimersByTimeAsync(31000)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(2)
+    expect(events.statuses).toHaveLength(statuses)
+    expect(events.states).toHaveLength(states)
+    expect(doneIds(sync.getState())).toEqual(["margit"])
+    // and it can try again the next time
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(3)
+    // a refresh that times out is ignored too
+    scriptGets(server, ["hang"])
+    sync.becameVisible()
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(events.statuses).toHaveLength(statuses)
+    sync.update(tick("godrick"))
+    await vi.advanceTimersByTimeAsync(300)
+    expect(doneIds(server.record)).toEqual(["godrick", "margit"])
+  })
+
+  it("an answer after stop() is ignored", async () => {
+    const server = makeServer({})
+    const { sync, events } = await loaded(server)
+    scriptGets(server, [1000])
+    server.change(other(["godrick"]))
+    await vi.advanceTimersByTimeAsync(31000)
+    sync.becameVisible()
+    sync.stop()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(events.states).toHaveLength(1)
+  })
+
+  it("does not move back to an older record", async () => {
+    const server = makeServer({})
+    const { sync } = await loaded(server)
+    const oldRecord = server.record
+    server.change(other(["godrick"]))
+    sync.update(tick("margit"))
+    await vi.advanceTimersByTimeAsync(300) // 409, merge, save
+    expect(doneIds(server.record)).toEqual(["godrick", "margit"])
+    server.fetchFn.mockImplementation((url, init) =>
+      init?.method
+        ? Promise.reject(new Error("unused"))
+        : Promise.resolve(
+            reply(200, { ...oldRecord, updatedAt: "2000-01-01T00:00:00.000Z" }),
+          ),
+    )
+    await vi.advanceTimersByTimeAsync(31000)
+    await sync.becameVisible()
+    expect(doneIds(sync.getState())).toEqual(["godrick", "margit"])
+  })
+
+  it("does nothing before the first load is done", async () => {
+    const server = makeServer({})
+    scriptGets(server, [3000])
+    const { sync } = setup(server)
+    const loading = sync.load()
+    await vi.advanceTimersByTimeAsync(31000)
+    await sync.becameVisible()
+    expect(getCount(server)).toBe(1)
+    await loading
+  })
+})

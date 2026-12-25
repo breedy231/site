@@ -6,3 +6,9 @@
 - netlify/functions/game-progress.js:136 + src/components/games/progressSync.js: a client state over 64 KB before the server's trimming (notes 2000 chars etc.) gets 413 on every save; apply the server's caps before sending.
 - src/components/games/progressSync.js (keepalive): the 64 KB browser limit is a total across in-flight bodies; two flushes of ~60 KB each would make the second fail (recovers via retry).
 - src/components/games/progressSync.test.js:~930 / progressEdits.js: client does not cap notes at 2000 chars (server truncates) or 64 KB (server 413s); a 70000-char note test passes only against the fake server
+- src/components/games/VisorHud.jsx:126: "Objective complete" button mounts only when `canWrite`, so it pops in (about 50px shift) when the first load ends now that spec 52 gates it on `loaded`; an `invisible` class instead of unmounting would stop the shift but changes the read-only look
+- src/components/games/StatFields.jsx:15 and ChecklistItem.jsx:103: `readOnly` stat inputs and note textarea have no dimmed look (checkbox/pin/add-form dim when disabled), so they look tappable before the first load works
+- src/components/games/progressSync.js (reloadThenSend): can start a GET while a quiet refresh runs (rare: only when baseVersion is null); the refresh answer is dropped, so state is safe
+- src/components/games/progressSync.js (runLoad): `.catch` also catches a throw from `onState`/`onStatus` and would count it as a failed load (same shape as before spec 52)
+- src/components/games/progressSync.js (verifyKey): a key typed while the first load is failing is not tested when the load recovers; a wrong key shows up on the first tap (401)
+- src/components/games/GameTracker.jsx:327: tapping the error banner on a failed first load hides it while retries go on; the page then shows an empty "read-only" tracker with no reason

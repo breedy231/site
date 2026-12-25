@@ -39,12 +39,17 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
     state,
     update,
     status,
+    loaded,
     canWrite,
     setKey,
     clearKey,
     error,
     dismissError,
   } = useProgress(game.slug)
+
+  // Until the first load works, taps would be dropped: nothing looks tappable.
+  // "Unlock editing" and "lock" go by `canWrite` alone.
+  const canEdit = canWrite && status !== "loading" && loaded
 
   const { achievements, playtime2w, lastPlayed } = useSteam(game.steam?.appid)
 
@@ -166,7 +171,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
       steamUnlock={steamUnlockAt(item, achievements)}
       note={state.notes[item.id]}
       pinned={state.pin === item.id}
-      canWrite={canWrite}
+      canWrite={canEdit}
       onToggleDone={() => onToggleDone(item.id)}
       onTogglePin={() => onTogglePin(item.id)}
       onNoteChange={value => onNoteChange(item.id, value)}
@@ -218,7 +223,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
             <p className="py-2 text-sm text-(--hud-muted)">All done here.</p>
           )}
           <AddItemForm
-            canWrite={canWrite}
+            canWrite={canEdit}
             onAdd={name => onAddCustom(region.id, name)}
           />
         </>
@@ -237,7 +242,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
               hideDone={hideDone}
               state={state}
               achievements={achievements}
-              canWrite={canWrite}
+              canWrite={canEdit}
               onToggleClosed={() => onToggleClosed(region.id)}
               onToggleDone={onToggleDone}
               onTogglePin={onTogglePin}
@@ -315,7 +320,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
       ? "loading…"
       : status === "saving"
         ? "saving…"
-        : canWrite
+        : canEdit
           ? "editing"
           : "read-only"
 
@@ -344,7 +349,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
           pinned={Boolean(next && state.pin === next.id)}
           waypoints={waypoints}
           notesHtml={notesHtml}
-          canWrite={canWrite}
+          canWrite={canEdit}
           onComplete={onComplete}
           onOpenLog={() => openView("log")}
           logLabel={hud.logLabel || "Logbook"}
@@ -401,7 +406,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
           <StatFields
             stats={game.stats}
             values={state.stats}
-            canWrite={canWrite}
+            canWrite={canEdit}
             onChange={onStatChange}
           />
           <div className="mt-3 text-sm">

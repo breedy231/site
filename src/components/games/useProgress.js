@@ -22,6 +22,7 @@ const readStoredKey = () => {
 export default function useProgress(slug) {
   const [state, setState] = useState(EMPTY_STATE)
   const [status, setStatus] = useState("loading")
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(null)
   const [key, setKeyState] = useState(null)
 
@@ -49,7 +50,11 @@ export default function useProgress(slug) {
     syncRef.current = createProgressSync({
       url: `${getApiUrl()}?game=${encodeURIComponent(slug)}`,
       getKey: () => keyRef.current,
-      onState: setState,
+      // Only called with a real record: after the first load or a later change.
+      onState: next => {
+        setLoaded(true)
+        setState(next)
+      },
       onStatus: (next, nextError) => {
         setStatus(next)
         if (nextError !== undefined) setError(nextError)
@@ -66,13 +71,15 @@ export default function useProgress(slug) {
   }, [sync])
 
   // Flush a pending save when the page is hidden (phone lock, tab switch);
-  // send unsaved state again when the page is visible or the network is back.
+  // send unsaved state again when the page is visible or the network is back
+  // (a failed first load is tried again then); a tab shown again after a
+  // while loads the record again.
   useEffect(() => {
     const flush = () => sync.flush()
     const retry = () => sync.retryNow()
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flush()
-      else retry()
+      else sync.becameVisible()
     }
     window.addEventListener("pagehide", flush)
     window.addEventListener("online", retry)
@@ -105,6 +112,7 @@ export default function useProgress(slug) {
     state,
     update: sync.update,
     status,
+    loaded,
     canWrite: Boolean(key),
     setKey,
     clearKey,
