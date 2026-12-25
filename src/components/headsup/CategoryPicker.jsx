@@ -19,6 +19,9 @@ import ImportDeckPrompt from "./ImportDeckPrompt"
 const MIN_TRENDING_WORDS = 10
 const TOAST_MS = 2200
 
+const SAVE_FAILED =
+  "Couldn't save the deck. This browser's storage is full or blocked."
+
 const IMPORT_ERRORS = {
   version: "That deck is from a newer version — reload and try again",
   unsupported: "This browser can't open deck links — try updating it",
@@ -142,7 +145,11 @@ const CategoryPicker = ({ decks, onSelect }) => {
   }, [toast])
 
   const handleSaveDeck = (title, words) => {
-    createCustomDeck(title, words)
+    // On failure the form stays open with its text.
+    if (!createCustomDeck(title, words)) {
+      showToast(SAVE_FAILED)
+      return
+    }
     setCustomDecks(loadCustomDecks())
     setCreating(false)
   }
@@ -176,6 +183,11 @@ const CategoryPicker = ({ decks, onSelect }) => {
       pendingImport.title,
       pendingImport.words,
     )
+    // On failure the prompt and the link in the address bar stay.
+    if (!deck) {
+      showToast(SAVE_FAILED)
+      return
+    }
     setCustomDecks(loadCustomDecks())
     setPendingImport(null)
     clearShareHash()

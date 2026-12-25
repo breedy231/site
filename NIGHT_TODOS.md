@@ -13,3 +13,5 @@
 - src/components/games/progressSync.js (verifyKey): a key typed while the first load is failing is not tested when the load recovers; a wrong key shows up on the first tap (401)
 - src/components/games/GameTracker.jsx:327: tapping the error banner on a failed first load hides it while retries go on; the page then shows an empty "read-only" tracker with no reason
 - public/lang/index.html:755 (loadLocal): a phone copy that is an object without `checked` (e.g. `{}`) is accepted as state, so `setMark` throws on `state.checked[id]` until the server copy replaces it
+- src/components/headsup/CategoryPicker.jsx:~160 a failed deck delete gives no message (deck just stays); spec 58 only covers save/import (designer + domain reviewers suggested a toast).
+- src/components/headsup/CategoryPicker.jsx:20 TOAST_MS 2200 is short for the 68-char save-failure toast; consider ~5000 for failures, `role="alert"` for them, and an inline error inside ImportDeckPrompt (toast bg-gray-900 blends into the bg-gray-900/70 scrim in light mode) (designer review of spec 58).
