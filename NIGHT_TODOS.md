@@ -1,7 +1,6 @@
 - src/layouts/BaseLayout.astro nav: check at 390px and 320px, light and dark, in the morning (night agent could not look).
 - src/components/games/useSteam.js:29 `formatPlaytimeLine` prints "last played Invalid Date" for a truthy non-numeric `lastPlayed` (e.g. a string); steam.js only sends number|null so it is latent, not live.
 - src/components/OAuthCallback.jsx:149 the Authentication Error card (and the other cards) have no `dark:` classes.
-- netlify/functions/lib/trakt-tokens.js:72 non-OK refresh answer puts Trakt's reply text in the thrown message, and history.js:164 logs it (spec 41 rule: never log the body)
 - src/components/games/GameTracker.jsx:333 and VisorHud.jsx:49: status `error` has no text or light, so the HUD says "editing" while saves fail; the error banner's `onClick={dismissError}` hides it while ticks stay unsaved and retrying (spec 48 allows no new texts or markup).
 - netlify/functions/game-progress.js:136 + src/components/games/progressSync.js: a client state over 64 KB before the server's trimming (notes 2000 chars etc.) gets 413 on every save; apply the server's caps before sending.
 - src/components/games/progressSync.js (keepalive): the 64 KB browser limit is a total across in-flight bodies; two flushes of ~60 KB each would make the second fail (recovers via retry).
@@ -15,3 +14,5 @@
 - public/lang/index.html:755 (loadLocal): a phone copy that is an object without `checked` (e.g. `{}`) is accepted as state, so `setMark` throws on `state.checked[id]` until the server copy replaces it
 - src/components/headsup/CategoryPicker.jsx:~160 a failed deck delete gives no message (deck just stays); spec 58 only covers save/import (designer + domain reviewers suggested a toast).
 - src/components/headsup/CategoryPicker.jsx:20 TOAST_MS 2200 is short for the 68-char save-failure toast; consider ~5000 for failures, `role="alert"` for them, and an inline error inside ImportDeckPrompt (toast bg-gray-900 blends into the bg-gray-900/70 scrim in light mode) (designer review of spec 58).
+- netlify/functions/trakt-token.js:123-127 a failed code exchange logs Trakt's `data.error` and throws `data.error_description` into the 500 answer the page shows (spec 60 left this file out; could use `oauthErrorCode`-style filtering).
+- netlify/functions/history.js:98 logs the whole body of a failed history fetch (not a token reply; check against the spec 41 rule).

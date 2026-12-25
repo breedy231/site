@@ -6,6 +6,7 @@
 // POST /me/playlists, items via /playlists/{id}/items.
 
 import { getStore } from "@netlify/blobs"
+import { tokenFailureMessage } from "./oauth-error.js"
 import { albumMatches, filterTracks } from "./soundtrack.js"
 
 export const STORE_NAME = "reading-soundtrack"
@@ -50,7 +51,7 @@ async function tokenRequest(params) {
   })
   if (!res.ok) {
     throw new Error(
-      `Spotify token request failed (${res.status}): ${await res.text()}`,
+      await tokenFailureMessage("Spotify token request failed", res),
     )
   }
   return res.json()

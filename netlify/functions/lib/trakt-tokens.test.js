@@ -216,6 +216,23 @@ describe("refreshTokens", () => {
     expect(store.setJSON).not.toHaveBeenCalled()
   })
 
+  it("keeps the status and the OAuth code, not the reply text", async () => {
+    fetchMock.mockResolvedValue(
+      trakt({ error: "invalid_grant", error_description: "secret-text" }, 400),
+    )
+    const err = await refreshTokens("old").catch(e => e)
+    expect(err.message).toBe("Token refresh failed (400): invalid_grant")
+    expect(err.message).not.toContain("secret-text")
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
+  it("gives the status alone for an HTML error page", async () => {
+    fetchMock.mockResolvedValue(trakt("<html>secret-text</html>", 502))
+    const err = await refreshTokens("old").catch(e => e)
+    expect(err.message).toBe("Token refresh failed (502)")
+    expect(store.setJSON).not.toHaveBeenCalled()
+  })
+
   it.each([
     ["an empty object", {}],
     ["null", "null"],
