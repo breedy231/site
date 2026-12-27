@@ -1,6 +1,6 @@
 # 66: Cards: keep the running score
 
-Needs spec 65.
+Needs spec 65. If `cards/cardsStorage.js` has no `createStore`, skip this spec.
 
 ## Goal
 
@@ -14,23 +14,32 @@ or a reload (phones drop background tabs) loses the score.
 
 ## In
 
-- In `cards/cardsStorage.js`: `loadScore(storage, gameId)`, `saveScore(storage, gameId, { a, b, declared })`
-  and `clearScore(storage, gameId)`, all in one new key `cards-score-v1`: `{ "<gameId>": { a, b, declared } }`.
-  They never throw. A damaged value or entry reads as `null`. `a` and `b` are whole numbers (may be negative),
-  `declared` is `"a"`, `"b"` or `null`. Never touch `cards-tracker-v1`.
-- `GameDetail` starts with the score keeper open when an entry exists, and `Scorekeeper` starts from it and
-  saves each change. "Cancel" and recording a win clear that game's entry.
-- An untouched keeper (0, 0, nothing declared) stores nothing.
-- `single-winner` games have no score and store nothing.
+- A second `createStore` (spec 65) in `CardGames`, with the new key `cards-score-v1`:
+  `{ "<gameId>": { a, b, declared } }`. `a` and `b` are whole numbers (may be negative), `declared` is `"a"`,
+  `"b"` or `null`. Never touch `cards-tracker-v1` from it.
+- In `cards/cardsStorage.js`, pure: `cleanScores(text)` returns `{ state, damaged }` (bad entries are dropped
+  and count as damage; the store then keeps a copy), `bumpScore(scores, gameId, player, delta)`,
+  `declareWinner(scores, gameId, player)` and `clearScore(scores, gameId)`. A missing entry counts as 0, 0,
+  `null`. An entry that ends at 0, 0, `null` is removed, so an untouched keeper stores nothing.
+- `Scorekeeper` shows the game's entry from that store instead of its own state. Each tap is one `change` with
+  the functions above. A tap adds to what is stored now, so another tab's score, of this or another game, is
+  never replaced by an old number.
+- `GameDetail` starts with the score keeper open when the game has an entry. After that, open or closed is its
+  own state, as today (a score back at 0, 0 does not close it).
+- "Cancel" clears that game's entry. Recording a win clears it only when the win's `change` returned
+  `saved: true`: on a full phone the score stays, so it can be recorded again after a reload.
+- `single-winner` games have no score, store nothing, and ignore an entry.
 
 ## Out
 
-Reopening the game or tab automatically, the layout, score history.
+Reopening the game or tab automatically, the layout, score history, "Reset leaderboard" (it leaves scores).
 
 ## Tests
 
-`cardsStorage.test.js`: save and load two games separately; clear removes only one; invalid JSON and bad
-entries read as `null`; a throwing storage does not throw; 0/0/null leaves no entry.
+`cardsStorage.test.js`: two games keep separate scores; clear removes only one; invalid JSON and bad entries
+are damaged and good entries stay; back to 0, 0, `null` removes the entry; no function changes its input; two
+stores on one fake storage both add to the same game and to different games; when writes fail, taps still add
+up in `getState()`; `cards-tracker-v1` is never written.
 
 ## Done when
 

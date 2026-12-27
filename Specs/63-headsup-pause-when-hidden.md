@@ -13,10 +13,15 @@ or for portrait. There is no `visibilitychange` handling for the round, so it ru
 
 - `headsup/roundLogic.js`: pure `shouldPauseForHidden({ phase, paused }, hidden)`: true only when hidden,
   `phase === "playing"` and not paused.
-- `HeadsUpGame.jsx`: keep an `isHidden` flag from `document.visibilityState`, set on `visibilitychange`
-  (remove the listener on unmount). An effect on `[isHidden, phase]`, declared after the effect that starts
-  the timer, pauses the timer and dispatches `{ type: "PAUSE", reason: "hidden" }` when the function says so.
-  Depending on `phase` covers a countdown that ends while hidden.
+- `HeadsUpGame.jsx`: one function `pauseIfHidden` that asks `shouldPauseForHidden(stateRef.current,
+document.visibilityState === "hidden")` and, if true, calls `timerRef.current.pause()` and dispatches
+  `{ type: "PAUSE", reason: "hidden" }`.
+- Call it directly inside a `visibilitychange` listener (removed on unmount). Do not go through React state
+  and an effect: a phone can freeze the page before the effect runs, and the timer then ends the round on
+  return.
+- Also call it from an effect on `[phase]`, declared after the effect that starts the timer. This covers a
+  countdown that ends while hidden.
+- Add `"hidden"` to the `pauseReason` comment in `roundLogic.js`.
 - Coming back does not resume. The existing "Paused" screen with "Resume" shows (`PlayScreen.jsx` already
   shows it for any reason other than `rotate`).
 

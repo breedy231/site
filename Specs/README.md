@@ -69,8 +69,8 @@ saved decks are copied before a save. No order needed between them.
 
 ### B. Cards keeps what you score (65 to 67)
 
-65 first: tested storage that cannot wipe the leaderboard. Then 66 (the running score survives) and 67 (undo
-the last recorded win). 66 and 67 need 65.
+65 first: tested storage that damaged data or a second open tab cannot wipe. Then 66 (the running score
+survives) and 67 (undo the last recorded win). 66 and 67 need 65.
 
 ### Single specs (68 to 70)
 

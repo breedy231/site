@@ -2,7 +2,7 @@
 
 ## Goal
 
-The playlist shown always belongs to the book in the title field.
+Once an answer arrives or a build ends, the playlist shown belongs to the book in the title field.
 
 ## True today (read, the soundtrack script in `public/pages-per-day/index.html`)
 
@@ -15,12 +15,13 @@ The playlist shown always belongs to the book in the title field.
 
 - `loadStatus`: after the answer is read, drop it if `book().title` differs from the title it asked for.
 - `build`: when it ends (success or failure), if `book().title` differs from the one it built, set
-  `status.result` to null, clear `picks`, go back to `idle`, and call `loadStatus()` for the current book. The
-  playlist is still built and cached on the server.
+  the result to null (`status` itself can be null; keep the `spotifyConnected` value the build learned), clear
+  `picks`, go back to `idle`, render, and call `loadStatus()` for the current book. Keep `msg` as today. The
+  playlist is still built and cached on the server. The rejected-key path (`lostKey`) stays as it is.
 
 ## Out
 
-The server, the calculator script, `ppd-book`, texts and styles. Do not touch the service worker code (see
+What the section shows while a build is still running, the server, the calculator script, `ppd-book`, texts and styles. Do not touch the service worker code (see
 `draft-pages-per-day-small-decisions.md`).
 
 ## Tests

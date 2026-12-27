@@ -16,4 +16,4 @@ Options:
 2. Keep it editable, but send only after the server copy has loaded.
 3. Leave it.
 
-Recommendation: option 1. The trip is over, and the marks are history.
+Recommendation: option 1, if you no longer use that plan.
