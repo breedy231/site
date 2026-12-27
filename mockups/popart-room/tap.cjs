@@ -1,0 +1,7 @@
+const [,,eng,...ws]=process.argv,pw=require("playwright-core");
+(async()=>{const b=await pw[eng].launch();for(const z of ws){const [w,h]=z.split("x").map(Number);const g=await b.newPage({viewport:{width:w,height:h}});await g.goto((process.env.ROOM_URL||"http://localhost:8000/"));await g.waitForTimeout(400);const p=w/h<1.1?"t":"w";let o=[];
+for(const id of ["tv","shelf","rec","games","cards","phone","kindle"]){const at=()=>g.evaluate(q=>{const b=document.querySelector(q).getBoundingClientRect();return{x:b.left+b.width/2,y:b.top+b.height/2}},"#"+p+id);
+const settle=async()=>{let a=await at();for(let i=0;i<30;i++){await g.waitForTimeout(80);const n=await at();if(Math.abs(n.x-a.x)+Math.abs(n.y-a.y)<.3)return n;a=n}return a};
+await g.mouse.move(2,h/2);let c=await settle();if(c.y<20||c.y>h-20){await g.mouse.wheel(0,c.y-h/2);await g.waitForTimeout(200);c=await settle()}
+const t=Date.now();await g.mouse.click(c.x,c.y);let ms=await g.waitForFunction(i=>document.getElementById("d-"+i).open,id,{timeout:4000}).then(()=>Date.now()-t,()=>"MISS");o.push(id+":"+ms);if(ms=="MISS")o.push(JSON.stringify(await g.evaluate(c=>({open:[...document.querySelectorAll("dialog[open]")].map(x=>x.id),hit:document.elementFromPoint(c.x,c.y)?.closest(".hot")?.dataset.p}),c)));await g.waitForTimeout(250);await g.keyboard.press("Escape");await g.waitForTimeout(150)}
+console.log(eng,z,o.join(" "));await g.close()}await b.close()})()

@@ -1,0 +1,37 @@
+{
+  "tv": [
+    {
+      "show": {
+        "title": "The Gilded Age"
+      },
+      "episode": {
+        "season": 4,
+        "number": 5,
+        "title": "Dinner Is Served"
+      }
+    }
+  ],
+  "movies": [
+    {
+      "movie": {
+        "title": "Blast of Silence",
+        "year": 1961
+      },
+      "watched_at": "2026-12-15T18:00:00.000Z"
+    },
+    {
+      "movie": {
+        "title": "Holiday Touchdown: A Bears Love Story",
+        "year": 2026
+      },
+      "watched_at": "2026-11-29T18:00:00.000Z"
+    },
+    {
+      "movie": {
+        "title": "A Bad Moms Christmas",
+        "year": 2017
+      },
+      "watched_at": "2026-11-28T18:00:00.000Z"
+    }
+  ]
+}
