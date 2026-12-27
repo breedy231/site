@@ -15,6 +15,9 @@ const games = (await getCollection("games")).map(({ data }) => ({
 }))
 ---
 
-<BaseLayout title="Now - Brendan Reed">
+<BaseLayout
+  title="Now - Brendan Reed"
+  description="What Brendan Reed is reading, watching and listening to right now."
+>
   <NowPage client:load games={games} />
 </BaseLayout>

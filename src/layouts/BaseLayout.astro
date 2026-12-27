@@ -1,12 +1,19 @@
 ---
 import "../styles/global.css"
-import ThemeToggle from "../components/ThemeToggle"
+import SocialMeta from "../components/SocialMeta.astro"
+import ThemeToggle from "../components/ThemeToggle.astro"
 
 interface Props {
   title?: string
+  description?: string
+  type?: "website" | "article"
 }
 
-const { title = "Brendan Reed" } = Astro.props
+const {
+  title = "Brendan Reed",
+  description = "Brendan Reed is a software engineer in Chicago.",
+  type = "website",
+} = Astro.props
 
 // Cloudflare Web Analytics: only load in production and only when the beacon
 // token is configured (set PUBLIC_CF_BEACON_TOKEN in Netlify env). No cookies,
@@ -24,19 +31,20 @@ const enableAnalytics = import.meta.env.PROD && Boolean(cfBeaconToken)
     <link rel="manifest" href="/manifest.json" />
     <link
       rel="preload"
-      href="/fonts/Poppins/Poppins-Bold.ttf"
+      href="/fonts/Poppins/Poppins-Bold-latin.woff2"
       as="font"
-      type="font/ttf"
+      type="font/woff2"
       crossorigin="anonymous"
     />
     <link
       rel="preload"
-      href="/fonts/Poppins/Poppins-Regular.ttf"
+      href="/fonts/Poppins/Poppins-Regular-latin.woff2"
       as="font"
-      type="font/ttf"
+      type="font/woff2"
       crossorigin="anonymous"
     />
     <title>{title}</title>
+    <SocialMeta title={title} description={description} type={type} />
     <script is:inline>
       ;(function () {
         try {
@@ -75,7 +83,7 @@ const enableAnalytics = import.meta.env.PROD && Boolean(cfBeaconToken)
           Brendan Reed
         </a>
         <div class="nav-right">
-          <ThemeToggle client:load />
+          <ThemeToggle />
           <nav>
             <ul class="nav-links">
               <li class="nav-link-item">
@@ -89,7 +97,7 @@ const enableAnalytics = import.meta.env.PROD && Boolean(cfBeaconToken)
               <li class="nav-link-item">
                 <a
                   class="text-gray-900 no-underline dark:text-white"
-                  href="/blog"
+                  href="/blog/"
                 >
                   Blog
                 </a>
@@ -100,7 +108,7 @@ const enableAnalytics = import.meta.env.PROD && Boolean(cfBeaconToken)
               <li class="nav-link-item">
                 <a
                   class="text-gray-900 no-underline dark:text-white"
-                  href="/now"
+                  href="/now/"
                 >
                   Now
                 </a>
@@ -111,7 +119,7 @@ const enableAnalytics = import.meta.env.PROD && Boolean(cfBeaconToken)
               <li class="nav-link-item">
                 <a
                   class="text-gray-900 no-underline dark:text-white"
-                  href="/portfolio"
+                  href="/portfolio/"
                 >
                   Portfolio
                 </a>
@@ -127,7 +135,7 @@ const enableAnalytics = import.meta.env.PROD && Boolean(cfBeaconToken)
 
 <style>
   .nav-container {
-    font-family: "Poppins Regular";
+    font-family: "Poppins", system-ui, sans-serif;
     display: flex;
     flex-direction: row;
     font-size: 45px;

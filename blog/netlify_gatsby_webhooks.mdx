@@ -3,11 +3,12 @@ name: "Using Webhooks with Netlify and Gatsby"
 datePublished: "2023-03-10"
 author: "Brendan Reed"
 slug: "netlify-gatsby-webhooks"
+description: "Using Plex webhooks to rebuild a Gatsby site on Netlify whenever something new is played."
 ---
 
 I'm a pop-culture junkie, and I run a Plex server that has everything I could ever want to watch on it. To get even more functionality out of it, I also bought a Plex Pass; it's a set of premium features for Plex such as live TV and webhooks for media events like playing a movie or listening to a song. For this post, I wanted to get my feet wet with webhooks and integrate the metadata from those events on this website.
 
-The motivation for this was inspired by other portfolio sites, like [this one](TODO), where the most recently played album is dynamically displayed with artwork, artist, and album title. This site is using webhooks provided by last.fm, but we can get all of the same metadata we'll need from the webhooks provided by Plex.
+The motivation for this was inspired by other portfolio sites where the most recently played album is dynamically displayed with artwork, artist, and album title. This site is using webhooks provided by last.fm, but we can get all of the same metadata we'll need from the webhooks provided by Plex.
 
 At a high level, a webhook is a callback to a HTTP endpoint, where some metadata is POST'ed in response to an event on a server. In the case of Plex, an endpoint can be configured on a server where events like `media.play` are POST'ed as they happen. For my plan, I want to rebuild my site whenever I get a webhook from Plex that something has been played.
 

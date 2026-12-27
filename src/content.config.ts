@@ -10,6 +10,8 @@ const blog = defineCollection({
     datePublished: z.string(),
     author: z.string(),
     slug: z.string(),
+    // Shown in search results and link previews.
+    description: z.string(),
   }),
 })
 

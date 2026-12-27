@@ -3,6 +3,9 @@ import GameLayout from "../layouts/GameLayout.astro"
 import HeadsUpGame from "../components/headsup/HeadsUpGame"
 ---
 
-<GameLayout title="Heads Up! Game">
+<GameLayout
+  title="Heads Up! Game"
+  description="A Heads Up game for your phone. Tilt to score, make your own decks and share them by link."
+>
   <HeadsUpGame client:only="react" />
 </GameLayout>

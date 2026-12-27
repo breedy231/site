@@ -1,11 +1,14 @@
 ---
 import "../styles/global.css"
+import SocialMeta from "../components/SocialMeta.astro"
 
 interface Props {
   title?: string
+  description?: string
 }
 
-const { title = "Brendan Reed" } = Astro.props
+const { title = "Brendan Reed", description = "A game by Brendan Reed." } =
+  Astro.props
 ---
 
 <!-- Minimal chrome-free layout for full-screen games: no site nav, no zoom,
@@ -29,19 +32,20 @@ const { title = "Brendan Reed" } = Astro.props
     <meta name="apple-mobile-web-app-title" content="Heads Up!" />
     <link
       rel="preload"
-      href="/fonts/Poppins/Poppins-Bold.ttf"
+      href="/fonts/Poppins/Poppins-Bold-latin.woff2"
       as="font"
-      type="font/ttf"
+      type="font/woff2"
       crossorigin="anonymous"
     />
     <link
       rel="preload"
-      href="/fonts/Poppins/Poppins-Regular.ttf"
+      href="/fonts/Poppins/Poppins-Regular-latin.woff2"
       as="font"
-      type="font/ttf"
+      type="font/woff2"
       crossorigin="anonymous"
     />
     <title>{title}</title>
+    <SocialMeta title={title} description={description} />
     <script is:inline>
       ;(function () {
         try {

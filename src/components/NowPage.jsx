@@ -64,15 +64,59 @@ ReauthControls.propTypes = {
   onReauth: PropTypes.func.isRequired,
 }
 
-const MediaSection = ({ title, error, loading, children, onReauth }) => {
+// Placeholder boxes the size of the real rows, so the cards below don't jump
+// down the page when the data arrives. Row sizes match mediaDisplay.jsx.
+const LoadingRows = ({ groups }) => (
+  <div aria-hidden="true">
+    {groups.map(({ rows, imageClass }, group) => (
+      <div key={group} className="mb-4">
+        <div className="mb-3 h-7 w-32 rounded bg-gray-100 dark:bg-gray-700/40" />
+        {Array.from({ length: rows }, (_, row) => (
+          <div
+            key={row}
+            className="mb-3 rounded border border-gray-300 p-3 dark:border-gray-600"
+          >
+            <div
+              className={`${imageClass} rounded-md bg-gray-100 dark:bg-gray-700/40`}
+            />
+          </div>
+        ))}
+      </div>
+    ))}
+  </div>
+)
+
+LoadingRows.propTypes = {
+  groups: PropTypes.arrayOf(
+    PropTypes.shape({
+      rows: PropTypes.number.isRequired,
+      imageClass: PropTypes.string.isRequired,
+    }),
+  ).isRequired,
+}
+
+const POSTER = "h-24 w-16"
+const SLEEVE = "h-[4.25rem] w-16"
+
+const MediaSection = ({
+  title,
+  error,
+  loading,
+  placeholder,
+  children,
+  onReauth,
+}) => {
   const showAdminControls = isAdmin()
 
   return (
     <div className="h-full">
       <h2 className="mb-4 text-xl">{title}</h2>
       {loading ? (
-        <div className="text-gray-500 dark:text-gray-300">
-          Loading {title.toLowerCase()}...
+        <div className="h-[calc(100%-2rem)] overflow-hidden">
+          <span role="status" className="sr-only">
+            Loading {title.toLowerCase()}...
+          </span>
+          <LoadingRows groups={placeholder} />
         </div>
       ) : error ? (
         <div>
@@ -100,6 +144,7 @@ MediaSection.propTypes = {
   title: PropTypes.string.isRequired,
   error: PropTypes.string,
   loading: PropTypes.bool,
+  placeholder: LoadingRows.propTypes.groups,
   children: PropTypes.node,
   onReauth: PropTypes.func,
 }
@@ -110,7 +155,7 @@ const PlayingCard = ({ playing }) => (
   <div className="mb-6 rounded border border-gray-300 p-4 dark:border-gray-600">
     <h2 className="mb-4 text-xl">Playing</h2>
     <a
-      href={`/games/${playing.slug}`}
+      href={`/games/${playing.slug}/`}
       className="text-lg font-semibold text-blue-600 hover:underline focus-visible:underline dark:text-blue-400"
     >
       {playing.name}
@@ -232,7 +277,15 @@ const NowPage = ({ games = [] }) => {
 
       <div className="grid h-[calc(100vh-8rem)] grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
         <div className="rounded border border-gray-300 p-4 dark:border-gray-600">
-          <MediaSection title="Reading" error={bookError} loading={bookLoading}>
+          <MediaSection
+            title="Reading"
+            error={bookError}
+            loading={bookLoading}
+            placeholder={[
+              { rows: 1, imageClass: POSTER },
+              { rows: 3, imageClass: POSTER },
+            ]}
+          >
             {bookData && (
               <>
                 {bookData.currentlyReading && (
@@ -266,6 +319,10 @@ const NowPage = ({ games = [] }) => {
             title="Watching"
             error={watchError}
             loading={watchLoading}
+            placeholder={[
+              { rows: 3, imageClass: POSTER },
+              { rows: 3, imageClass: POSTER },
+            ]}
             onReauth={handleTraktLogin}
           >
             {watchData && (
@@ -292,6 +349,7 @@ const NowPage = ({ games = [] }) => {
             title="Listening"
             error={musicError}
             loading={musicLoading}
+            placeholder={[{ rows: 5, imageClass: SLEEVE }]}
           >
             {musicData && musicData.recentTracks && musicData.topTracks && (
               <>

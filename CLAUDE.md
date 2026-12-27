@@ -15,7 +15,7 @@
 
 - Static pages (homepage, 404, blog) are `.astro` files — zero JS shipped to client
 - Interactive pages use React components as Astro islands:
-  - `client:load` — hydrates on page load (e.g., ThemeToggle, NowPage)
+  - `client:load` — hydrates on page load (e.g., NowPage)
   - `client:only="react"` — renders only on client, no SSR (e.g., HeadsUpGame, MotionTest, OAuthCallback)
 - Base layout: `src/layouts/BaseLayout.astro`
 - Game layout: `src/layouts/GameLayout.astro` — chrome-free (no nav), 100dvh,
@@ -141,7 +141,7 @@ All functions in `netlify/functions/` use modern Netlify Functions V2 format:
 Blog posts live in `blog/*.mdx` and are loaded via Astro content collections.
 
 - Schema defined in `src/content.config.ts`
-- Frontmatter: `name`, `datePublished`, `author`, `slug`
+- Frontmatter: `name`, `datePublished`, `author`, `slug`, `description` (search and link previews)
 - Use standard markdown links (not Gatsby `<Link>`) in MDX files
 - Blog listing: `src/pages/blog/index.astro`
 - Blog post: `src/pages/blog/[slug].astro`
@@ -167,12 +167,13 @@ The project uses **Tailwind CSS v4** via the `@tailwindcss/vite` plugin (configu
 ### Dark Mode
 
 - Inline `<script is:inline>` in `BaseLayout.astro` reads `localStorage` and sets `.dark` class before paint (prevents FOUC)
-- `ThemeToggle.jsx` (React island with `client:load`) toggles the class and persists to `localStorage`
+- `ThemeToggle.astro` (plain script, no React) toggles the class and persists to `localStorage`
 - Tailwind `dark:` utilities work throughout
 
 ### Fonts
 
-- Poppins Regular and Bold loaded from `public/fonts/Poppins/`
+- Poppins Regular (400) and Bold (700), one `Poppins` family, loaded from `public/fonts/Poppins/`
+  as Latin-only WOFF2. `/fonts/*` is cached for a year, so a changed font needs a new file name
 - `@font-face` declarations in `src/styles/global.css`
 - Preloaded via `<link rel="preload">` in `BaseLayout.astro`
 
