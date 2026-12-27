@@ -57,3 +57,24 @@ before the page closed); that one is still open.
 ### Single specs (57 to 61)
 
 No order needed, except that 57 goes after 49 (same handlers).
+
+## Projects in the queue (2026-12-27)
+
+Work in number order. Each step leaves the site working.
+
+### A. Heads Up does not lose a round or a deck (62 to 64)
+
+A late "Now Trending" answer stays out of the way, the round pauses when the page is hidden, and unreadable
+saved decks are copied before a save. No order needed between them.
+
+### B. Cards keeps what you score (65 to 67)
+
+65 first: tested storage that cannot wipe the leaderboard. Then 66 (the running score survives) and 67 (undo
+the last recorded win). 66 and 67 need 65.
+
+### Single specs (68 to 70)
+
+Honest status text in the game tracker, the right playlist for the right book, and an honest heading for old
+listening data. No order needed.
+
+Waiting for Brendan: the `draft-*.md` files.
