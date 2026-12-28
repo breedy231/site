@@ -78,3 +78,30 @@ Honest status text in the game tracker, the right playlist for the right book, a
 listening data. No order needed.
 
 Waiting for Brendan: the `draft-*.md` files.
+
+## Projects in the queue (2026-12-28)
+
+Work in number order. Each step leaves the site working.
+
+### A. Spanish plan stays in sync (71, 72)
+
+71 first: coming back to the tab at the password screen stops sync until a reload. 72 (send when the signal
+returns, refresh on return) needs 71.
+
+### B. Heads Up rough edges (73 to 76)
+
+The clock must not restart while you are away, sounds are retried, a failed delete says so, and a quit trending
+round counts. No order needed.
+
+### C. Pages per day (77 to 79)
+
+The new playlist stays on screen, the number is today's, and the lookup shows the current search. 79 after 78.
+
+### Single specs (80, 81)
+
+Steam ticks refresh on return; Trakt sign-in errors carry no reply text.
+
+Checked and not bugs (do not re-propose): the `/cards` "Quick" filter (`tags.length` is a field, not a count), and
+a Spanish phone copy without `checked` (`applyList` repairs it at start).
+
+Waiting for Brendan: the `draft-*.md` files.
