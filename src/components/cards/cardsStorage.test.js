@@ -2,9 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   DEFAULT_STATE,
   STORAGE_KEY,
+  SCORE_KEY,
   addWin,
+  bumpScore,
   cleanCards,
+  cleanScores,
+  clearScore,
   createStore,
+  declareWinner,
 } from "./cardsStorage.js"
 
 // Fake storage. `failSet(key)` / `failGet` make single calls throw.
@@ -346,5 +351,293 @@ describe("createStore", () => {
     })
     expect(result.state).toEqual(DEFAULT_STATE)
     expect(store.change(win("x", "a")).saved).toBe(true)
+  })
+})
+
+// --- running score (spec 66) -------------------------------------------------
+
+const openScores = storage => createStore(() => storage, SCORE_KEY, cleanScores)
+const bump = (id, who, delta) => s => bumpScore(s, id, who, delta)
+const scoreCopies = storage =>
+  [...storage.map.keys()].filter(k => k.startsWith(`${SCORE_KEY}-damaged-`))
+
+describe("score functions", () => {
+  it("uses its own key", () => {
+    expect(SCORE_KEY).toBe("cards-score-v1")
+    expect(SCORE_KEY).not.toBe(STORAGE_KEY)
+  })
+
+  it("keeps two games apart; a missing entry counts as 0, 0, null", () => {
+    let s = {}
+    s = bumpScore(s, "rummy", "a", 5)
+    s = bumpScore(s, "rummy", "b", -2)
+    s = bumpScore(s, "hearts", "a", 1)
+    expect(s).toEqual({
+      rummy: { a: 5, b: -2, declared: null },
+      hearts: { a: 1, b: 0, declared: null },
+    })
+  })
+
+  it("declares a winner and keeps the numbers", () => {
+    const s = declareWinner(bumpScore({}, "rummy", "a", 3), "rummy", "b")
+    expect(s).toEqual({ rummy: { a: 3, b: 0, declared: "b" } })
+  })
+
+  it("declaring on a game with no entry makes one", () => {
+    expect(declareWinner({}, "rummy", "a")).toEqual({
+      rummy: { a: 0, b: 0, declared: "a" },
+    })
+  })
+
+  it("clear removes only that game", () => {
+    const s = bumpScore(bumpScore({}, "rummy", "a", 2), "hearts", "b", 4)
+    expect(clearScore(s, "rummy")).toEqual({
+      hearts: { a: 0, b: 4, declared: null },
+    })
+    expect(clearScore({}, "rummy")).toEqual({})
+  })
+
+  it("removes an entry that is back at 0, 0, null", () => {
+    let s = bumpScore({}, "rummy", "a", 1)
+    s = bumpScore(s, "rummy", "a", -1)
+    expect(s).toEqual({})
+    expect(Object.keys(s)).toHaveLength(0)
+  })
+
+  it("keeps an entry at 0, 0 when a winner is declared", () => {
+    expect(declareWinner({}, "rummy", "a")).toHaveProperty("rummy")
+  })
+
+  it("ignores a bad player or delta", () => {
+    const s = bumpScore({}, "rummy", "a", 1)
+    expect(bumpScore(s, "rummy", "c", 1)).toEqual(s)
+    expect(bumpScore(s, "rummy", "a", 1.5)).toEqual(s)
+    expect(bumpScore(s, "rummy", "a", NaN)).toEqual(s)
+    expect(declareWinner(s, "rummy", "c")).toEqual(s)
+  })
+
+  it("handles ids like __proto__ and toString", () => {
+    let s = bumpScore({}, "__proto__", "a", 1)
+    s = bumpScore(s, "toString", "b", 2)
+    expect(Object.keys(s).sort()).toEqual(["__proto__", "toString"])
+    expect(Object.getPrototypeOf(s)).toBe(Object.prototype)
+    expect(Object.keys(clearScore(s, "__proto__"))).toEqual(["toString"])
+  })
+
+  it("never changes its input", () => {
+    const s = Object.freeze({
+      rummy: Object.freeze({ a: 1, b: 0, declared: null }),
+    })
+    const copy = JSON.stringify(s)
+    bumpScore(s, "rummy", "a", 1)
+    bumpScore(s, "hearts", "b", 1)
+    bumpScore(s, "rummy", "a", -1)
+    declareWinner(s, "rummy", "a")
+    clearScore(s, "rummy")
+    expect(JSON.stringify(s)).toBe(copy)
+  })
+})
+
+describe("cleanScores", () => {
+  it("gives nothing, not damaged, for nothing stored", () => {
+    for (const text of [null, undefined, ""]) {
+      expect(cleanScores(text)).toEqual({ state: {}, damaged: false })
+    }
+  })
+
+  it("round-trips good entries, negative numbers too", () => {
+    const good = {
+      rummy: { a: 3, b: -2, declared: "a" },
+      hearts: { a: 0, b: 7, declared: null },
+    }
+    expect(cleanScores(JSON.stringify(good))).toEqual({
+      state: good,
+      damaged: false,
+    })
+  })
+
+  it("drops an entry stored at 0, 0, null without calling it damage", () => {
+    const text = JSON.stringify({ rummy: { a: 0, b: 0, declared: null } })
+    expect(cleanScores(text)).toEqual({ state: {}, damaged: false })
+  })
+
+  it("is damaged for invalid JSON and not-an-object text", () => {
+    for (const text of ["{nope", "[]", "5", "null", '"x"']) {
+      expect(cleanScores(text)).toEqual({ state: {}, damaged: true })
+    }
+  })
+
+  it("drops bad entries, keeps good ones, and calls it damage", () => {
+    const bad = [
+      null,
+      5,
+      "x",
+      [],
+      { a: "3", b: 0, declared: null },
+      { a: 1.5, b: 0, declared: null },
+      { a: 1, b: null, declared: null },
+      { a: 1, b: 0, declared: "c" },
+      { a: 1, b: 0 },
+      { a: 1, declared: null },
+      { a: 1e300, b: 0, declared: null },
+    ]
+    for (const entry of bad) {
+      const text = JSON.stringify({
+        keep: { a: 2, b: 1, declared: "b" },
+        bad: entry,
+      })
+      expect(cleanScores(text)).toEqual({
+        state: { keep: { a: 2, b: 1, declared: "b" } },
+        damaged: true,
+      })
+    }
+  })
+
+  it("is safe with a __proto__ id", () => {
+    const text = '{"__proto__":{"a":1,"b":0,"declared":null}}'
+    const { state, damaged } = cleanScores(text)
+    expect(damaged).toBe(false)
+    expect(Object.keys(state)).toEqual(["__proto__"])
+    expect(Object.getPrototypeOf(state)).toBe(Object.prototype)
+  })
+})
+
+describe("score store", () => {
+  it("writes only its own key", () => {
+    const storage = makeStorage({ [STORAGE_KEY]: JSON.stringify(good) })
+    const store = openScores(storage)
+    store.change(bump("rummy", "a", 1))
+    store.change(s => declareWinner(s, "rummy", "a"))
+    store.change(s => clearScore(s, "rummy"))
+    expect(storage.map.get(STORAGE_KEY)).toBe(JSON.stringify(good))
+    expect([...storage.map.keys()].sort()).toEqual([SCORE_KEY, STORAGE_KEY])
+  })
+
+  it("keeps two games apart and clears one", () => {
+    const storage = makeStorage()
+    const store = openScores(storage)
+    store.change(bump("rummy", "a", 5))
+    store.change(bump("hearts", "b", 3))
+    store.change(s => clearScore(s, "rummy"))
+    expect(JSON.parse(storage.map.get(SCORE_KEY))).toEqual({
+      hearts: { a: 0, b: 3, declared: null },
+    })
+  })
+
+  it("stores nothing but {} after a score goes back to 0, 0, null", () => {
+    const storage = makeStorage()
+    const store = openScores(storage)
+    store.change(bump("rummy", "a", 1))
+    store.change(bump("rummy", "a", -1))
+    expect(storage.map.get(SCORE_KEY)).toBe("{}")
+  })
+
+  it("two stores add to the same game", () => {
+    const storage = makeStorage()
+    const one = openScores(storage)
+    const two = openScores(storage)
+    one.change(bump("rummy", "a", 5))
+    const result = two.change(bump("rummy", "a", 1))
+    expect(result.state.rummy.a).toBe(6)
+    expect(one.change(bump("rummy", "b", 2)).state.rummy).toEqual({
+      a: 6,
+      b: 2,
+      declared: null,
+    })
+  })
+
+  it("two stores keep different games", () => {
+    const storage = makeStorage()
+    const one = openScores(storage)
+    const two = openScores(storage)
+    one.change(bump("rummy", "a", 5))
+    two.change(bump("hearts", "b", 2))
+    expect(JSON.parse(storage.map.get(SCORE_KEY))).toEqual({
+      rummy: { a: 5, b: 0, declared: null },
+      hearts: { a: 0, b: 2, declared: null },
+    })
+  })
+
+  it("a stale clear in one store keeps the other game", () => {
+    const storage = makeStorage()
+    const one = openScores(storage)
+    const two = openScores(storage)
+    one.change(bump("rummy", "a", 5))
+    two.change(bump("hearts", "b", 2))
+    one.change(s => clearScore(s, "rummy"))
+    expect(Object.keys(JSON.parse(storage.map.get(SCORE_KEY)))).toEqual([
+      "hearts",
+    ])
+  })
+
+  it("keeps adding up in getState() when writes fail", () => {
+    const storage = makeStorage()
+    storage.failSet = () => true
+    const store = openScores(storage)
+    expect(store.change(bump("rummy", "a", 1)).saved).toBe(false)
+    expect(store.change(bump("rummy", "a", 5)).saved).toBe(false)
+    expect(store.getState().rummy.a).toBe(6)
+    expect(storage.map.has(SCORE_KEY)).toBe(false)
+    storage.failSet = () => false
+    const result = store.change(bump("rummy", "a", 1))
+    expect(result.saved).toBe(true)
+    expect(JSON.parse(storage.map.get(SCORE_KEY)).rummy.a).toBe(7)
+  })
+
+  it("keeps adding up when reading fails", () => {
+    const storage = makeStorage()
+    storage.failGet = true
+    const store = openScores(storage)
+    store.change(bump("rummy", "a", 1))
+    store.change(bump("rummy", "a", 1))
+    expect(store.getState().rummy.a).toBe(2)
+    expect(storage.map.size).toBe(0)
+  })
+
+  it("keeps a copy of damaged text once, and good entries stay", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1000)
+    const text = JSON.stringify({
+      rummy: { a: 2, b: 0, declared: null },
+      bad: "x",
+    })
+    const storage = makeStorage({ [SCORE_KEY]: text })
+    const store = openScores(storage)
+    expect(storage.map.get(SCORE_KEY)).toBe(text)
+    store.change(bump("rummy", "a", 1))
+    expect(scoreCopies(storage)).toEqual([`${SCORE_KEY}-damaged-1000`])
+    expect(storage.map.get(`${SCORE_KEY}-damaged-1000`)).toBe(text)
+    store.change(bump("rummy", "a", 1))
+    expect(scoreCopies(storage)).toHaveLength(1)
+    expect(JSON.parse(storage.map.get(SCORE_KEY))).toEqual({
+      rummy: { a: 4, b: 0, declared: null },
+    })
+  })
+
+  it("never writes cards-tracker-v1 through any path", () => {
+    const storage = makeStorage({
+      [STORAGE_KEY]: JSON.stringify(good),
+      [SCORE_KEY]: "{broken",
+    })
+    const setItem = vi.spyOn(storage, "setItem")
+    const store = openScores(storage)
+    store.change(bump("rummy", "a", 1))
+    storage.failSet = () => true
+    store.change(bump("rummy", "a", 1))
+    for (const [key] of setItem.mock.calls) {
+      expect(key).not.toBe(STORAGE_KEY)
+    }
+    expect(storage.map.get(STORAGE_KEY)).toBe(JSON.stringify(good))
+  })
+
+  it("leaderboard and score stores on one storage do not disturb each other", () => {
+    const storage = makeStorage()
+    const board = open(storage)
+    const scores = openScores(storage)
+    scores.change(bump("rummy", "a", 4))
+    board.change(win("rummy", "a"))
+    scores.change(s => clearScore(s, "rummy"))
+    expect(JSON.parse(storage.map.get(STORAGE_KEY)).leaderboard.rummy.a).toBe(1)
+    expect(JSON.parse(storage.map.get(SCORE_KEY))).toEqual({})
   })
 })

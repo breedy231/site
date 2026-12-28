@@ -20,3 +20,7 @@
 - src/components/headsup/HeadsUpGame.jsx (visibilitychange listener from spec 63): consider also calling `pauseIfHidden` on `pagehide` as a backup for browsers that freeze the page without a visibilitychange; not verified on a device.
 - src/components/headsup/PlayScreen.jsx:98: the "Paused" screen gives no hint when the reason is `hidden`; a short line like "You left the page" might help.
 - src/components/CardGames.jsx:405 "Quick" filter tests `g.tags.length === "quick"` (tags.length is a field name in src/data/cardGames.ts, not a count); likely should be `g.tags.length` vs the field value, so the filter probably shows nothing — check the data.
+- src/components/CardGames.jsx (recordWin): when the win's save fails the board still shows the win with no notice; consider a "not saved, score kept" line (designer, spec 66).
+- src/components/CardGames.jsx (Scorekeeper Cancel): Cancel now wipes the stored score in one tap, right under "Record win"; consider relabel "Clear score" or a confirm (designer, spec 66).
+- src/components/CardGames.jsx (GameDetail): button still says "Start scoring this game" when a score exists; consider "Resume scoring (5 – 3)" (designer, spec 66).
+- src/components/CardGames.jsx (Scorekeeper): score numbers and "is winning" banner are not in an aria-live region (designer, spec 66).

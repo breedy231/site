@@ -1,15 +1,21 @@
 import { useMemo, useRef, useState } from "react"
 import { cardGames } from "../data/cardGames"
 import {
+  SCORE_KEY,
   STORAGE_KEY,
   addWin,
+  bumpScore,
   cleanCards,
+  cleanScores,
+  clearScore,
   createStore,
+  declareWinner,
 } from "./cards/cardsStorage"
 
 // Offline-first, fully client-side card-game reference + scorekeeper +
 // leaderboard. Storage (read again before every save, damaged text kept as a
-// copy) lives in cards/cardsStorage.js. No network calls.
+// copy) lives in cards/cardsStorage.js: the leaderboard under `cards-tracker-v1`
+// and the score of games in progress under `cards-score-v1`. No network calls.
 
 // --- small UI helpers --------------------------------------------------------
 
@@ -44,30 +50,39 @@ function Section({ title, children }) {
 
 // --- scorekeeper -------------------------------------------------------------
 
-function Scorekeeper({ game, players, onFinish, onCancel }) {
+const NO_SCORE = { a: 0, b: 0, declared: null }
+
+// The running score is kept by the root (cards-score-v1); `entry` is this
+// game's stored entry, or undefined when nothing is stored. Each tap is one
+// change there, added on top of what is stored now.
+function Scorekeeper({
+  game,
+  players,
+  entry,
+  onBump,
+  onDeclare,
+  onFinish,
+  onCancel,
+}) {
   const { scoringType, target, scoringNotes } = game.scoring
   const isTargeted =
     scoringType === "first-to-target" || scoringType === "low-score"
-  const [scores, setScores] = useState({ a: 0, b: 0 })
-  const [declared, setDeclared] = useState(null) // "a" | "b" | null
+  const { a, b, declared } = entry ?? NO_SCORE
+  const scores = { a, b }
 
   // For targeted games, auto-suggest a winner once a total crosses the target.
   const autoWinner = useMemo(() => {
     if (declared) return declared
     if (!isTargeted || target == null) return null
     if (scoringType === "first-to-target") {
-      if (scores.a >= target && scores.a > scores.b) return "a"
-      if (scores.b >= target && scores.b > scores.a) return "b"
+      if (a >= target && a > b) return "a"
+      if (b >= target && b > a) return "b"
     }
     // low-score games end by deal count elsewhere; no auto-cross here.
     return null
-  }, [declared, isTargeted, target, scoringType, scores])
+  }, [declared, isTargeted, target, scoringType, a, b])
 
   const winner = declared || autoWinner
-
-  function bump(key, delta) {
-    setScores(prev => ({ ...prev, [key]: prev[key] + delta }))
-  }
 
   // single-winner: no running totals, just pick who won.
   if (scoringType === "single-winner") {
@@ -130,21 +145,21 @@ function Scorekeeper({ game, players, onFinish, onCancel }) {
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               <button
-                onClick={() => bump(key, -1)}
+                onClick={() => onBump(key, -1)}
                 className="min-h-11 rounded-lg bg-gray-200 text-lg font-bold text-gray-800 active:scale-95 dark:bg-gray-600 dark:text-gray-100"
                 aria-label={`Subtract 1 from ${players[key]}`}
               >
                 −1
               </button>
               <button
-                onClick={() => bump(key, 5)}
+                onClick={() => onBump(key, 5)}
                 className="min-h-11 rounded-lg bg-gray-200 text-sm font-bold text-gray-800 active:scale-95 dark:bg-gray-600 dark:text-gray-100"
                 aria-label={`Add 5 to ${players[key]}`}
               >
                 +5
               </button>
               <button
-                onClick={() => bump(key, 1)}
+                onClick={() => onBump(key, 1)}
                 className="min-h-11 rounded-lg bg-blue-600 text-lg font-bold text-white active:scale-95"
                 aria-label={`Add 1 to ${players[key]}`}
               >
@@ -165,13 +180,13 @@ function Scorekeeper({ game, players, onFinish, onCancel }) {
       <div className="mt-4 space-y-2">
         <div className="grid grid-cols-2 gap-2">
           <button
-            onClick={() => setDeclared("a")}
+            onClick={() => onDeclare("a")}
             className="min-h-12 rounded-lg bg-gray-200 px-3 py-2 text-sm font-semibold text-gray-800 active:scale-95 dark:bg-gray-600 dark:text-gray-100"
           >
             Declare {players.a}
           </button>
           <button
-            onClick={() => setDeclared("b")}
+            onClick={() => onDeclare("b")}
             className="min-h-12 rounded-lg bg-gray-200 px-3 py-2 text-sm font-semibold text-gray-800 active:scale-95 dark:bg-gray-600 dark:text-gray-100"
           >
             Declare {players.b}
@@ -197,8 +212,17 @@ function Scorekeeper({ game, players, onFinish, onCancel }) {
 
 // --- game detail (accordion body) -------------------------------------------
 
-function GameDetail({ game, players, onRecordWin }) {
-  const [scoring, setScoring] = useState(false)
+function GameDetail({
+  game,
+  players,
+  entry,
+  onBump,
+  onDeclare,
+  onCancelScore,
+  onRecordWin,
+}) {
+  // Starts open when a score is stored; after that open or closed is its own state.
+  const [scoring, setScoring] = useState(entry !== undefined)
 
   return (
     <div className="border-t border-gray-200 px-4 pb-4 dark:border-gray-700">
@@ -243,7 +267,13 @@ function GameDetail({ game, players, onRecordWin }) {
         <Scorekeeper
           game={game}
           players={players}
-          onCancel={() => setScoring(false)}
+          entry={entry}
+          onBump={(key, delta) => onBump(game.id, key, delta)}
+          onDeclare={key => onDeclare(game.id, key)}
+          onCancel={() => {
+            onCancelScore(game.id)
+            setScoring(false)
+          }}
           onFinish={winnerKey => {
             onRecordWin(game.id, winnerKey)
             setScoring(false)
@@ -361,7 +391,17 @@ const CardGames = () => {
     storeRef.current = createStore(() => localStorage, STORAGE_KEY, cleanCards)
   }
   const store = storeRef.current
+  const scoreStoreRef = useRef(null)
+  if (scoreStoreRef.current === null) {
+    scoreStoreRef.current = createStore(
+      () => localStorage,
+      SCORE_KEY,
+      cleanScores,
+    )
+  }
+  const scoreStore = scoreStoreRef.current
   const [state, setState] = useState(() => store.getState())
+  const [scores, setScores] = useState(() => scoreStore.getState())
   const [tab, setTab] = useState("library") // library | players | board
   const [openId, setOpenId] = useState(null)
   const [filter, setFilter] = useState("all") // all | quick | strategic
@@ -379,13 +419,34 @@ const CardGames = () => {
     )
   }
 
+  // One change on the score store; a tap adds to what is stored now.
+  function changeScores(fn) {
+    const result = scoreStore.change(fn)
+    setScores(result.state)
+    return result
+  }
+
+  // single-winner games have no running score: nothing is stored or cleared.
+  const hasScore = game => game.scoring.scoringType !== "single-winner"
+
+  // This game's stored entry as this tab last saw it, or undefined.
+  const storedEntry = game =>
+    hasScore(game) && Object.hasOwn(scores, game.id)
+      ? scores[game.id]
+      : undefined
+
   function recordWin(gameId, winnerKey) {
-    setState(
-      store.change(prev => ({
-        ...prev,
-        leaderboard: addWin(prev.leaderboard, gameId, winnerKey),
-      })).state,
-    )
+    const result = store.change(prev => ({
+      ...prev,
+      leaderboard: addWin(prev.leaderboard, gameId, winnerKey),
+    }))
+    setState(result.state)
+    // Clear the score only once the win is saved; otherwise it stays so the
+    // win can be recorded again after a reload.
+    const game = cardGames.find(g => g.id === gameId)
+    if (result.saved && game && hasScore(game)) {
+      changeScores(prev => clearScore(prev, gameId))
+    }
     setTab("board")
     setOpenId(null)
   }
@@ -499,6 +560,20 @@ const CardGames = () => {
                     <GameDetail
                       game={game}
                       players={players}
+                      entry={storedEntry(game)}
+                      onBump={(id, key, delta) =>
+                        changeScores(prev => bumpScore(prev, id, key, delta))
+                      }
+                      onDeclare={(id, key) =>
+                        changeScores(prev => declareWinner(prev, id, key))
+                      }
+                      onCancelScore={id => {
+                        // Always a change: it clears what is stored now, which
+                        // may be a score another tab added.
+                        if (hasScore(game)) {
+                          changeScores(prev => clearScore(prev, id))
+                        }
+                      }}
                       onRecordWin={recordWin}
                     />
                   )}

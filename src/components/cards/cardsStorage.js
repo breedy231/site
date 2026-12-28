@@ -1,4 +1,5 @@
-// Storage for the /cards leaderboard (localStorage key `cards-tracker-v1`).
+// Storage for /cards: the leaderboard (`cards-tracker-v1`) and the running
+// score of games in progress (`cards-score-v1`, see the score functions below).
 //
 // The saved text is user data and may be damaged, and a second tab may have
 // saved since this one loaded. So a change never writes the state this tab
@@ -113,6 +114,93 @@ export function cleanCards(text) {
   }
 
   return { state, damaged }
+}
+
+// --- running score -----------------------------------------------------------
+//
+// scores[gameId] = { a, b, declared }: whole numbers (may be negative) and
+// "a" | "b" | null. A missing entry is 0, 0, null; an entry that is back at
+// 0, 0, null is removed, so an untouched scorekeeper stores nothing.
+
+export const SCORE_KEY = "cards-score-v1"
+
+const isWhole = value => Number.isSafeInteger(value)
+
+function isZeroEntry(entry) {
+  return entry.a === 0 && entry.b === 0 && entry.declared === null
+}
+
+// Returns a new scores object with `entry` for gameId (or without gameId when
+// the entry is empty). fromEntries defines own properties, so "__proto__" is safe.
+function withEntry(scores, gameId, entry) {
+  const rest = Object.entries(scores).filter(([id]) => id !== gameId)
+  if (!isZeroEntry(entry)) rest.push([gameId, entry])
+  return Object.fromEntries(rest)
+}
+
+function entryOf(scores, gameId) {
+  const entry = has(scores, gameId) ? scores[gameId] : undefined
+  return {
+    a: entry?.a || 0,
+    b: entry?.b || 0,
+    declared: entry?.declared ?? null,
+  }
+}
+
+// Returns new scores with delta (a whole number) added to player "a" or "b".
+export function bumpScore(scores, gameId, player, delta) {
+  if ((player !== "a" && player !== "b") || !isWhole(delta)) return scores
+  const entry = entryOf(scores, gameId)
+  return withEntry(scores, gameId, {
+    ...entry,
+    [player]: entry[player] + delta,
+  })
+}
+
+export function declareWinner(scores, gameId, player) {
+  if (player !== "a" && player !== "b") return scores
+  return withEntry(scores, gameId, {
+    ...entryOf(scores, gameId),
+    declared: player,
+  })
+}
+
+export function clearScore(scores, gameId) {
+  return withEntry(scores, gameId, { a: 0, b: 0, declared: null })
+}
+
+// Never throws. Returns { state, damaged }. An entry that is not exactly
+// { a: whole, b: whole, declared: "a" | "b" | null } is dropped and counts as
+// damage (the store keeps a copy of the text first).
+export function cleanScores(text) {
+  if (text === null || text === undefined || text === "") {
+    return { state: {}, damaged: false }
+  }
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return { state: {}, damaged: true }
+  }
+  if (!isPlainObject(parsed)) return { state: {}, damaged: true }
+
+  let damaged = false
+  const entries = []
+  for (const id of Object.keys(parsed)) {
+    const raw = parsed[id]
+    const ok =
+      isPlainObject(raw) &&
+      isWhole(raw.a) &&
+      isWhole(raw.b) &&
+      (raw.declared === null || raw.declared === "a" || raw.declared === "b")
+    if (!ok) {
+      damaged = true
+      continue
+    }
+    const entry = { a: raw.a + 0, b: raw.b + 0, declared: raw.declared }
+    if (!isZeroEntry(entry)) entries.push([id, entry])
+  }
+  return { state: Object.fromEntries(entries), damaged }
 }
 
 function applyChange(fn, state) {
