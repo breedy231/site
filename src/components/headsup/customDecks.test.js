@@ -18,6 +18,9 @@ function makeStorage(initial) {
     setItem: (key, value) => {
       map.set(key, String(value))
     },
+    removeItem: key => {
+      map.delete(key)
+    },
   }
 }
 
@@ -35,6 +38,7 @@ function stubReadOnlyStorage(initial) {
     setItem() {
       throw new Error("quota")
     },
+    removeItem() {},
   })
 }
 
@@ -280,5 +284,132 @@ describe("importCustomDeck", () => {
     stubStorage({ [KEY]: JSON.stringify([null, { id: "x" }]) })
     expect(() => importCustomDeck("Pub Quiz", words)).not.toThrow()
     expect(loadCustomDecks()).toHaveLength(1)
+  })
+})
+
+describe("keeping a copy of damaged saved text", () => {
+  const COPY = KEY + "-damaged-"
+  const words = ["a", "b", "c", "d", "e"]
+  const copies = () => [...storage.map.keys()].filter(k => k.startsWith(COPY))
+
+  // Storage whose setItem refuses the keys `refuses` says no to.
+  function stubPickyStorage(initial, refuses) {
+    stubStorage(initial)
+    const setItem = storage.setItem
+    storage.setItem = (key, value) => {
+      if (refuses(key)) throw new Error("quota")
+      setItem(key, value)
+    }
+  }
+
+  beforeEach(() => {
+    vi.spyOn(Date, "now").mockReturnValue(5000)
+  })
+
+  it.each([
+    ["invalid JSON", "{not json"],
+    ["an object", "{}"],
+    ["a string", '"x"'],
+    ["null", "null"],
+  ])("create keeps the old text exactly when it is %s", (_label, raw) => {
+    stubStorage({ [KEY]: raw })
+    const created = createCustomDeck("Pub Quiz", words)
+    expect(created).not.toBeNull()
+    expect(loadCustomDecks()).toEqual([created])
+    expect(copies()).toEqual([COPY + "5000"])
+    expect(storage.map.get(COPY + "5000")).toBe(raw)
+  })
+
+  it("create keeps the old text when one entry is bad", () => {
+    const good = deck("custom-1", "Good")
+    const raw = JSON.stringify([good, { id: "custom-x", title: "No words" }])
+    stubStorage({ [KEY]: raw })
+    const created = createCustomDeck("Pub Quiz", words)
+    expect(loadCustomDecks()).toEqual([good, created])
+    expect(copies()).toHaveLength(1)
+    expect(storage.map.get(copies()[0])).toBe(raw)
+  })
+
+  it("delete keeps the old text when one entry is bad", () => {
+    const a = deck("custom-1", "A")
+    const b = deck("custom-2", "B")
+    const raw = JSON.stringify([a, null, b])
+    stubStorage({ [KEY]: raw })
+    expect(deleteCustomDeck("custom-1")).toEqual([b])
+    expect(copies()).toHaveLength(1)
+    expect(storage.map.get(copies()[0])).toBe(raw)
+  })
+
+  it("makes no copy for a clean list, an empty list or nothing stored", () => {
+    createCustomDeck("One", words)
+    expect(copies()).toEqual([])
+    stubStorage({ [KEY]: "[]" })
+    createCustomDeck("Two", words)
+    expect(copies()).toEqual([])
+    stubStorage({ [KEY]: "" })
+    createCustomDeck("Three", words)
+    expect(copies()).toEqual([])
+    stubStorage({ [KEY]: JSON.stringify([deck("custom-1", "A")]) })
+    deleteCustomDeck("custom-1")
+    expect(copies()).toEqual([])
+  })
+
+  it("never writes over an older copy", () => {
+    stubStorage({
+      [KEY]: "{not json",
+      [COPY + "5000"]: "older",
+      [COPY + "5001"]: "older still",
+    })
+    expect(createCustomDeck("Pub Quiz", words)).not.toBeNull()
+    expect(storage.map.get(COPY + "5000")).toBe("older")
+    expect(storage.map.get(COPY + "5001")).toBe("older still")
+    expect(storage.map.get(COPY + "5002")).toBe("{not json")
+  })
+
+  it("does not write, and returns null, when the copy cannot be stored", () => {
+    stubPickyStorage({ [KEY]: "{not json" }, key => key.startsWith(COPY))
+    expect(createCustomDeck("Pub Quiz", words)).toBeNull()
+    expect(storage.map.get(KEY)).toBe("{not json")
+    expect(copies()).toEqual([])
+  })
+
+  it("does not write when the stored text cannot be read", () => {
+    const setItem = vi.fn()
+    vi.stubGlobal("localStorage", {
+      getItem() {
+        throw new Error("denied")
+      },
+      setItem,
+      removeItem() {},
+    })
+    expect(createCustomDeck("Pub Quiz", words)).toBeNull()
+    expect(setItem).not.toHaveBeenCalled()
+  })
+
+  it("removes the new copy when the decks cannot be written", () => {
+    stubPickyStorage({ [KEY]: "{not json" }, key => key === KEY)
+    expect(createCustomDeck("Pub Quiz", words)).toBeNull()
+    expect(storage.map.get(KEY)).toBe("{not json")
+    expect(copies()).toEqual([])
+  })
+
+  it("adds no copy per retry on a full phone", () => {
+    stubPickyStorage({ [KEY]: "{not json" }, key => key === KEY)
+    for (let i = 0; i < 3; i++) createCustomDeck("Pub Quiz", words)
+    expect(copies()).toEqual([])
+  })
+
+  it("still returns false if removing the copy throws", () => {
+    stubPickyStorage({ [KEY]: "{not json" }, key => key === KEY)
+    storage.removeItem = () => {
+      throw new Error("denied")
+    }
+    let result
+    expect(() => {
+      result = createCustomDeck("Pub Quiz", words)
+    }).not.toThrow()
+    expect(result).toBeNull()
+    expect(storage.map.get(KEY)).toBe("{not json")
+    expect(copies()).toHaveLength(1)
   })
 })
