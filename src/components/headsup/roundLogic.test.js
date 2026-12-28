@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { bestUpdate, initialState, reducer, roundScore } from "./roundLogic"
+import {
+  bestUpdate,
+  initialState,
+  reducer,
+  roundScore,
+  shouldPauseForHidden,
+} from "./roundLogic"
 
 const deck = { id: "movies", title: "Movies", words: ["a", "b", "c"] }
 
@@ -113,6 +119,20 @@ describe("reducer", () => {
     expect(reducer(paused, { type: "PAUSE", reason: "user" })).toBe(paused)
   })
 
+  it("PAUSE with reason hidden sets it, and RESUME clears it", () => {
+    const hidden = reducer(playing(), { type: "PAUSE", reason: "hidden" })
+    expect(hidden).toMatchObject({ paused: true, pauseReason: "hidden" })
+    expect(reducer(hidden, { type: "RESUME" })).toMatchObject({
+      paused: false,
+      pauseReason: null,
+    })
+  })
+
+  it("a hidden PAUSE does not override a rotate pause", () => {
+    const rotated = playing({ paused: true, pauseReason: "rotate" })
+    expect(reducer(rotated, { type: "PAUSE", reason: "hidden" })).toBe(rotated)
+  })
+
   it("RESUME clears paused and the reason", () => {
     const paused = playing({ paused: true, pauseReason: "rotate" })
     expect(reducer(paused, { type: "RESUME" })).toMatchObject({
@@ -216,5 +236,20 @@ describe("bestUpdate", () => {
       isNewBest: false,
       shouldSave: false,
     })
+  })
+})
+
+describe("shouldPauseForHidden", () => {
+  const phases = ["category", "ready", "countdown", "playing", "finished"]
+
+  it("is true only when hidden, playing and not paused", () => {
+    for (const phase of phases) {
+      for (const paused of [false, true]) {
+        for (const hidden of [false, true]) {
+          const expected = hidden && phase === "playing" && !paused
+          expect(shouldPauseForHidden({ phase, paused }, hidden)).toBe(expected)
+        }
+      }
+    }
   })
 })

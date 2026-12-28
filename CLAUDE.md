@@ -61,6 +61,8 @@
 - Sensor APIs need HTTPS: test on-device via `npx netlify dev --live` or a
   branch deploy (see `MOBILE_TESTING.md`)
 - Custom decks live in localStorage (`src/components/headsup/customDecks.js`).
+  A save that would drop unreadable saved text first keeps the exact text
+  under `headsupCustomDecks-damaged-<ms>` (no restore screen; copies stay).
   Sharing is backend-free: `deckShare.js` encodes a deck into the URL
   fragment (`/headsup#deck=<version><codec>.<base64url>`, deflate-raw via
   CompressionStream with a plain-JSON fallback); opening the link prompts

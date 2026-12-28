@@ -1,7 +1,6 @@
 - src/layouts/BaseLayout.astro nav: check at 390px and 320px, light and dark, in the morning (night agent could not look).
 - src/components/games/useSteam.js:29 `formatPlaytimeLine` prints "last played Invalid Date" for a truthy non-numeric `lastPlayed` (e.g. a string); steam.js only sends number|null so it is latent, not live.
 - src/components/OAuthCallback.jsx:149 the Authentication Error card (and the other cards) have no `dark:` classes.
-- src/components/games/GameTracker.jsx:333 and VisorHud.jsx:49: status `error` has no text or light, so the HUD says "editing" while saves fail; the error banner's `onClick={dismissError}` hides it while ticks stay unsaved and retrying (spec 48 allows no new texts or markup).
 - netlify/functions/game-progress.js:136 + src/components/games/progressSync.js: a client state over 64 KB before the server's trimming (notes 2000 chars etc.) gets 413 on every save; apply the server's caps before sending.
 - src/components/games/progressSync.js (keepalive): the 64 KB browser limit is a total across in-flight bodies; two flushes of ~60 KB each would make the second fail (recovers via retry).
 - src/components/games/progressSync.test.js:~930 / progressEdits.js: client does not cap notes at 2000 chars (server truncates) or 64 KB (server 413s); a 70000-char note test passes only against the fake server
@@ -10,9 +9,18 @@
 - src/components/games/progressSync.js (reloadThenSend): can start a GET while a quiet refresh runs (rare: only when baseVersion is null); the refresh answer is dropped, so state is safe
 - src/components/games/progressSync.js (runLoad): `.catch` also catches a throw from `onState`/`onStatus` and would count it as a failed load (same shape as before spec 52)
 - src/components/games/progressSync.js (verifyKey): a key typed while the first load is failing is not tested when the load recovers; a wrong key shows up on the first tap (401)
-- src/components/games/GameTracker.jsx:327: tapping the error banner on a failed first load hides it while retries go on; the page then shows an empty "read-only" tracker with no reason
 - public/lang/index.html:755 (loadLocal): a phone copy that is an object without `checked` (e.g. `{}`) is accepted as state, so `setMark` throws on `state.checked[id]` until the server copy replaces it
 - src/components/headsup/CategoryPicker.jsx:~160 a failed deck delete gives no message (deck just stays); spec 58 only covers save/import (designer + domain reviewers suggested a toast).
 - src/components/headsup/CategoryPicker.jsx:20 TOAST_MS 2200 is short for the 68-char save-failure toast; consider ~5000 for failures, `role="alert"` for them, and an inline error inside ImportDeckPrompt (toast bg-gray-900 blends into the bg-gray-900/70 scrim in light mode) (designer review of spec 58).
 - netlify/functions/trakt-token.js:123-127 a failed code exchange logs Trakt's `data.error` and throws `data.error_description` into the 500 answer the page shows (spec 60 left this file out; could use `oauthErrorCode`-style filtering).
 - netlify/functions/history.js:98 logs the whole body of a failed history fetch (not a token reply; check against the spec 41 rule).
+- src/components/headsup/HeadsUpGame.jsx (rotation effect, "Landscape gate"): a rotate pause resumes on rotating back even if the page is hidden, so the clock can run in the background; consider guarding with `document.visibilityState !== "hidden"` (spec 63 left the portrait pause out of scope).
+- src/components/headsup/HeadsUpGame.jsx (visibilitychange listener from spec 63): consider also calling `pauseIfHidden` on `pagehide` as a backup for browsers that freeze the page without a visibilitychange; not verified on a device.
+- src/components/headsup/PlayScreen.jsx:98: the "Paused" screen gives no hint when the reason is `hidden`; a short line like "You left the page" might help.
+- src/components/CardGames.jsx:405 "Quick" filter tests `g.tags.length === "quick"` (tags.length is a field name in src/data/cardGames.ts, not a count); likely should be `g.tags.length` vs the field value, so the filter probably shows nothing — check the data.
+- src/components/CardGames.jsx (recordWin): when the win's save fails the board still shows the win with no notice; consider a "not saved, score kept" line (designer, spec 66).
+- src/components/CardGames.jsx (Scorekeeper Cancel): Cancel now wipes the stored score in one tap, right under "Record win"; consider relabel "Clear score" or a confirm (designer, spec 66).
+- src/components/CardGames.jsx (GameDetail): button still says "Start scoring this game" when a score exists; consider "Resume scoring (5 – 3)" (designer, spec 66).
+- src/components/CardGames.jsx (Scorekeeper): score numbers and "is winning" banner are not in an aria-live region (designer, spec 66).
+- src/components/games/GameTracker.jsx (errorBanner `onClick={dismissError}`): tapping the error banner still hides it while ticks stay unsaved and retrying (spec 68 fixed the status text, not the banner; the status line now keeps saying "not saved"/"not loaded").
+- src/components/games/GameTracker.jsx:394 plain-layout header: "12/40 · not loaded" could wrap at 320px (shrink-0 column, no `whitespace-nowrap`); check "not saved"/"not loaded" at 390px and 320px, light and dark, in the morning (designer, spec 68; night agent could not look).

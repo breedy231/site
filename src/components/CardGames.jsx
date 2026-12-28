@@ -1,45 +1,22 @@
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { cardGames } from "../data/cardGames"
+import {
+  SCORE_KEY,
+  STORAGE_KEY,
+  addWin,
+  bumpScore,
+  cleanCards,
+  cleanScores,
+  clearScore,
+  createStore,
+  declareWinner,
+  undoWin,
+} from "./cards/cardsStorage"
 
 // Offline-first, fully client-side card-game reference + scorekeeper +
-// leaderboard. Mirrors the site's localStorage pattern (hydrate on mount,
-// persist on every change, JSON.parse guarded by try/catch). No network calls.
-
-const STORAGE_KEY = "cards-tracker-v1"
-
-const DEFAULT_STATE = {
-  players: { a: "Brendan", b: "Scott" },
-  // leaderboard[gameId] = { a: winsForPlayerA, b: winsForPlayerB, played }
-  leaderboard: {},
-}
-
-function loadState() {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    if (!stored) return DEFAULT_STATE
-    const parsed = JSON.parse(stored)
-    return {
-      players: {
-        a: parsed?.players?.a || DEFAULT_STATE.players.a,
-        b: parsed?.players?.b || DEFAULT_STATE.players.b,
-      },
-      leaderboard:
-        parsed && typeof parsed.leaderboard === "object" && parsed.leaderboard
-          ? parsed.leaderboard
-          : {},
-    }
-  } catch {
-    return DEFAULT_STATE
-  }
-}
-
-function saveState(state) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // storage unavailable — state just isn't persisted this session
-  }
-}
+// leaderboard. Storage (read again before every save, damaged text kept as a
+// copy) lives in cards/cardsStorage.js: the leaderboard under `cards-tracker-v1`
+// and the score of games in progress under `cards-score-v1`. No network calls.
 
 // --- small UI helpers --------------------------------------------------------
 
@@ -74,30 +51,39 @@ function Section({ title, children }) {
 
 // --- scorekeeper -------------------------------------------------------------
 
-function Scorekeeper({ game, players, onFinish, onCancel }) {
+const NO_SCORE = { a: 0, b: 0, declared: null }
+
+// The running score is kept by the root (cards-score-v1); `entry` is this
+// game's stored entry, or undefined when nothing is stored. Each tap is one
+// change there, added on top of what is stored now.
+function Scorekeeper({
+  game,
+  players,
+  entry,
+  onBump,
+  onDeclare,
+  onFinish,
+  onCancel,
+}) {
   const { scoringType, target, scoringNotes } = game.scoring
   const isTargeted =
     scoringType === "first-to-target" || scoringType === "low-score"
-  const [scores, setScores] = useState({ a: 0, b: 0 })
-  const [declared, setDeclared] = useState(null) // "a" | "b" | null
+  const { a, b, declared } = entry ?? NO_SCORE
+  const scores = { a, b }
 
   // For targeted games, auto-suggest a winner once a total crosses the target.
   const autoWinner = useMemo(() => {
     if (declared) return declared
     if (!isTargeted || target == null) return null
     if (scoringType === "first-to-target") {
-      if (scores.a >= target && scores.a > scores.b) return "a"
-      if (scores.b >= target && scores.b > scores.a) return "b"
+      if (a >= target && a > b) return "a"
+      if (b >= target && b > a) return "b"
     }
     // low-score games end by deal count elsewhere; no auto-cross here.
     return null
-  }, [declared, isTargeted, target, scoringType, scores])
+  }, [declared, isTargeted, target, scoringType, a, b])
 
   const winner = declared || autoWinner
-
-  function bump(key, delta) {
-    setScores(prev => ({ ...prev, [key]: prev[key] + delta }))
-  }
 
   // single-winner: no running totals, just pick who won.
   if (scoringType === "single-winner") {
@@ -160,21 +146,21 @@ function Scorekeeper({ game, players, onFinish, onCancel }) {
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               <button
-                onClick={() => bump(key, -1)}
+                onClick={() => onBump(key, -1)}
                 className="min-h-11 rounded-lg bg-gray-200 text-lg font-bold text-gray-800 active:scale-95 dark:bg-gray-600 dark:text-gray-100"
                 aria-label={`Subtract 1 from ${players[key]}`}
               >
                 −1
               </button>
               <button
-                onClick={() => bump(key, 5)}
+                onClick={() => onBump(key, 5)}
                 className="min-h-11 rounded-lg bg-gray-200 text-sm font-bold text-gray-800 active:scale-95 dark:bg-gray-600 dark:text-gray-100"
                 aria-label={`Add 5 to ${players[key]}`}
               >
                 +5
               </button>
               <button
-                onClick={() => bump(key, 1)}
+                onClick={() => onBump(key, 1)}
                 className="min-h-11 rounded-lg bg-blue-600 text-lg font-bold text-white active:scale-95"
                 aria-label={`Add 1 to ${players[key]}`}
               >
@@ -195,13 +181,13 @@ function Scorekeeper({ game, players, onFinish, onCancel }) {
       <div className="mt-4 space-y-2">
         <div className="grid grid-cols-2 gap-2">
           <button
-            onClick={() => setDeclared("a")}
+            onClick={() => onDeclare("a")}
             className="min-h-12 rounded-lg bg-gray-200 px-3 py-2 text-sm font-semibold text-gray-800 active:scale-95 dark:bg-gray-600 dark:text-gray-100"
           >
             Declare {players.a}
           </button>
           <button
-            onClick={() => setDeclared("b")}
+            onClick={() => onDeclare("b")}
             className="min-h-12 rounded-lg bg-gray-200 px-3 py-2 text-sm font-semibold text-gray-800 active:scale-95 dark:bg-gray-600 dark:text-gray-100"
           >
             Declare {players.b}
@@ -227,8 +213,17 @@ function Scorekeeper({ game, players, onFinish, onCancel }) {
 
 // --- game detail (accordion body) -------------------------------------------
 
-function GameDetail({ game, players, onRecordWin }) {
-  const [scoring, setScoring] = useState(false)
+function GameDetail({
+  game,
+  players,
+  entry,
+  onBump,
+  onDeclare,
+  onCancelScore,
+  onRecordWin,
+}) {
+  // Starts open when a score is stored; after that open or closed is its own state.
+  const [scoring, setScoring] = useState(entry !== undefined)
 
   return (
     <div className="border-t border-gray-200 px-4 pb-4 dark:border-gray-700">
@@ -273,7 +268,13 @@ function GameDetail({ game, players, onRecordWin }) {
         <Scorekeeper
           game={game}
           players={players}
-          onCancel={() => setScoring(false)}
+          entry={entry}
+          onBump={(key, delta) => onBump(game.id, key, delta)}
+          onDeclare={key => onDeclare(game.id, key)}
+          onCancel={() => {
+            onCancelScore(game.id)
+            setScoring(false)
+          }}
           onFinish={winnerKey => {
             onRecordWin(game.id, winnerKey)
             setScoring(false)
@@ -293,7 +294,7 @@ function GameDetail({ game, players, onRecordWin }) {
 
 // --- leaderboard -------------------------------------------------------------
 
-function Leaderboard({ players, leaderboard, onClear }) {
+function Leaderboard({ players, leaderboard, lastWin, onUndo, onClear }) {
   const totals = useMemo(() => {
     let a = 0
     let b = 0
@@ -314,6 +315,8 @@ function Leaderboard({ players, leaderboard, onClear }) {
         .filter(r => r.row && r.row.played > 0),
     [leaderboard],
   )
+
+  const lastGame = lastWin && cardGames.find(g => g.id === lastWin.gameId)
 
   return (
     <div className="mt-6">
@@ -369,6 +372,16 @@ function Leaderboard({ players, leaderboard, onClear }) {
         </p>
       )}
 
+      {lastWin && (
+        <button
+          onClick={onUndo}
+          className="mt-4 w-full rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium break-words text-gray-700 active:scale-95 dark:border-gray-600 dark:text-gray-200"
+        >
+          Undo last win ({lastGame ? lastGame.name : lastWin.gameId},{" "}
+          {players[lastWin.winnerKey]})
+        </button>
+      )}
+
       {totals.played > 0 && (
         <button
           onClick={onClear}
@@ -384,51 +397,87 @@ function Leaderboard({ players, leaderboard, onClear }) {
 // --- root --------------------------------------------------------------------
 
 const CardGames = () => {
-  const [hydrated, setHydrated] = useState(false)
-  const [state, setState] = useState(DEFAULT_STATE)
+  // One store for the component's life (client-only island, so reading
+  // localStorage during the first render is safe).
+  const storeRef = useRef(null)
+  if (storeRef.current === null) {
+    storeRef.current = createStore(() => localStorage, STORAGE_KEY, cleanCards)
+  }
+  const store = storeRef.current
+  const scoreStoreRef = useRef(null)
+  if (scoreStoreRef.current === null) {
+    scoreStoreRef.current = createStore(
+      () => localStorage,
+      SCORE_KEY,
+      cleanScores,
+    )
+  }
+  const scoreStore = scoreStoreRef.current
+  const [state, setState] = useState(() => store.getState())
+  const [scores, setScores] = useState(() => scoreStore.getState())
   const [tab, setTab] = useState("library") // library | players | board
   const [openId, setOpenId] = useState(null)
   const [filter, setFilter] = useState("all") // all | quick | strategic
-
-  // Hydrate from localStorage once on mount.
-  useEffect(() => {
-    setState(loadState())
-    setHydrated(true)
-  }, [])
-
-  // Persist on every change, but only after the first hydrate so we don't
-  // clobber stored state with defaults on the initial render.
-  useEffect(() => {
-    if (!hydrated) return
-    saveState(state)
-  }, [state, hydrated])
+  // The last win recorded in this tab, { gameId, winnerKey }, or null. Not saved.
+  const [lastWin, setLastWin] = useState(null)
 
   const { players, leaderboard } = state
 
+  // Each change reads storage again and saves on top of what is there, so
+  // another tab's wins are kept. Called from event handlers only.
   function setPlayerName(key, value) {
-    setState(prev => ({
-      ...prev,
-      players: { ...prev.players, [key]: value },
-    }))
+    setState(
+      store.change(prev => ({
+        ...prev,
+        players: { ...prev.players, [key]: value },
+      })).state,
+    )
   }
 
+  // One change on the score store; a tap adds to what is stored now.
+  function changeScores(fn) {
+    const result = scoreStore.change(fn)
+    setScores(result.state)
+    return result
+  }
+
+  // single-winner games have no running score: nothing is stored or cleared.
+  const hasScore = game => game.scoring.scoringType !== "single-winner"
+
+  // This game's stored entry as this tab last saw it, or undefined.
+  const storedEntry = game =>
+    hasScore(game) && Object.hasOwn(scores, game.id)
+      ? scores[game.id]
+      : undefined
+
   function recordWin(gameId, winnerKey) {
-    setState(prev => {
-      const row = prev.leaderboard[gameId] || { a: 0, b: 0, played: 0 }
-      return {
-        ...prev,
-        leaderboard: {
-          ...prev.leaderboard,
-          [gameId]: {
-            a: row.a + (winnerKey === "a" ? 1 : 0),
-            b: row.b + (winnerKey === "b" ? 1 : 0),
-            played: row.played + 1,
-          },
-        },
-      }
-    })
+    const result = store.change(prev => ({
+      ...prev,
+      leaderboard: addWin(prev.leaderboard, gameId, winnerKey),
+    }))
+    setState(result.state)
+    setLastWin({ gameId, winnerKey })
+    // Clear the score only once the win is saved; otherwise it stays so the
+    // win can be recorded again after a reload.
+    const game = cardGames.find(g => g.id === gameId)
+    if (result.saved && game && hasScore(game)) {
+      changeScores(prev => clearScore(prev, gameId))
+    }
     setTab("board")
     setOpenId(null)
+  }
+
+  // Takes one win from what is stored now (another tab's wins are kept).
+  function undoLastWin() {
+    if (!lastWin) return
+    const { gameId, winnerKey } = lastWin
+    setState(
+      store.change(prev => ({
+        ...prev,
+        leaderboard: undoWin(prev.leaderboard, gameId, winnerKey),
+      })).state,
+    )
+    setLastWin(null)
   }
 
   function clearBoard() {
@@ -438,7 +487,8 @@ const CardGames = () => {
     ) {
       return
     }
-    setState(prev => ({ ...prev, leaderboard: {} }))
+    setState(store.change(prev => ({ ...prev, leaderboard: {} })).state)
+    setLastWin(null)
   }
 
   const games = useMemo(() => {
@@ -540,6 +590,20 @@ const CardGames = () => {
                     <GameDetail
                       game={game}
                       players={players}
+                      entry={storedEntry(game)}
+                      onBump={(id, key, delta) =>
+                        changeScores(prev => bumpScore(prev, id, key, delta))
+                      }
+                      onDeclare={(id, key) =>
+                        changeScores(prev => declareWinner(prev, id, key))
+                      }
+                      onCancelScore={id => {
+                        // Always a change: it clears what is stored now, which
+                        // may be a score another tab added.
+                        if (hasScore(game)) {
+                          changeScores(prev => clearScore(prev, id))
+                        }
+                      }}
                       onRecordWin={recordWin}
                     />
                   )}
@@ -581,6 +645,8 @@ const CardGames = () => {
         <Leaderboard
           players={players}
           leaderboard={leaderboard}
+          lastWin={lastWin}
+          onUndo={undoLastWin}
           onClear={clearBoard}
         />
       )}

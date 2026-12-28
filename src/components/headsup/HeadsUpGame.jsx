@@ -7,7 +7,13 @@ import { useWakeLock } from "../../hooks/useWakeLock"
 import { useFullscreen } from "../../hooks/useFullscreen"
 import { sounds } from "./sounds"
 import { recordSeenWords } from "./trendingSeen"
-import { bestUpdate, initialState, reducer, roundScore } from "./roundLogic"
+import {
+  bestUpdate,
+  initialState,
+  reducer,
+  roundScore,
+  shouldPauseForHidden,
+} from "./roundLogic"
 import CategoryPicker from "./CategoryPicker"
 import PlayScreen from "./PlayScreen"
 import ResultsScreen from "./ResultsScreen"
@@ -104,6 +110,22 @@ const HeadsUpGame = () => {
     }
   }, [])
 
+  // A call, a locked phone or another app must not use up the round. Called
+  // straight from the visibilitychange event (not via state and an effect):
+  // a phone can freeze the page before an effect runs, and the timer would
+  // then end the round on return. Coming back shows "Paused"; no auto-resume.
+  const pauseIfHidden = useCallback(() => {
+    if (
+      shouldPauseForHidden(
+        stateRef.current,
+        document.visibilityState === "hidden",
+      )
+    ) {
+      timerRef.current.pause()
+      dispatch({ type: "PAUSE", reason: "hidden" })
+    }
+  }, [])
+
   const quitRound = useCallback(() => {
     timerRef.current.stop()
     dispatch({ type: "BACK" })
@@ -178,6 +200,17 @@ const HeadsUpGame = () => {
       fullscreen.exit()
     }
   }, [phase])
+
+  // A countdown that ends while the page is hidden starts a round that must
+  // begin paused. Declared after the effect above, which starts the timer.
+  useEffect(() => {
+    pauseIfHidden()
+  }, [phase, pauseIfHidden])
+
+  useEffect(() => {
+    document.addEventListener("visibilitychange", pauseIfHidden)
+    return () => document.removeEventListener("visibilitychange", pauseIfHidden)
+  }, [pauseIfHidden])
 
   // Track the per-deck best score (correct − passed) in localStorage.
   useEffect(() => {

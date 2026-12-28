@@ -604,7 +604,12 @@
     const q = title ? '?' + new URLSearchParams({ title }) : '';
     try {
       const res = await fetch(API + 'reading-soundtrack' + q);
-      if(res.ok){ status = await res.json(); render(); }
+      if(res.ok){
+        const data = await res.json();
+        // The book may have changed while this was in flight; that answer is for the old one.
+        if(book().title !== title) return;
+        status = data; render();
+      }
     } catch(e){}
   }
 
@@ -641,6 +646,15 @@
       }
     }
     phase = 'idle';
+    if(book().title !== b.title){
+      // The book changed while building (ppd:book is ignored then). The playlist is still
+      // cached on the server; do not show it under the new title.
+      status = status && { spotifyConnected: status.spotifyConnected, result: null };
+      picks = null;
+      render();
+      loadStatus();
+      return;
+    }
     render();
   }
 

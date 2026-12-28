@@ -8,7 +8,7 @@ export const initialState = {
   currentWord: "",
   results: [],
   paused: false,
-  pauseReason: null, // "user" | "rotate"
+  pauseReason: null, // "user" | "rotate" | "hidden"
 }
 
 export function reducer(state, action) {
@@ -73,6 +73,13 @@ export function reducer(state, action) {
     default:
       return state
   }
+}
+
+// Should the round pause because the page was hidden (call, locked phone,
+// another app)? Only a running round: not before it starts, not once it is
+// over, and not if it is already paused (a user or rotate pause stays as is).
+export function shouldPauseForHidden({ phase, paused }, hidden) {
+  return hidden && phase === "playing" && !paused
 }
 
 // Round score: correct count minus passed count.

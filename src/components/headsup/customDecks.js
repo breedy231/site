@@ -38,13 +38,51 @@ export function loadCustomDecks() {
   }
 }
 
+// True if the stored text holds something loadCustomDecks would leave out:
+// not JSON, not a list, or a list with an entry that fails isValidDeck.
+// Nothing stored (null or "") is not damage.
+function isDamaged(text) {
+  if (!text) return false
+  try {
+    const parsed = JSON.parse(text)
+    return !Array.isArray(parsed) || !parsed.every(isValidDeck)
+  } catch {
+    return true
+  }
+}
+
 // Never throws. Returns true if the decks were stored, false if the browser
 // refused (storage full or blocked) so callers can tell the player.
+// A save writes back only the valid decks, so if the stored text holds
+// anything the game could not read, it is first kept as-is under
+// `headsupCustomDecks-damaged-<ms>` (never over an older copy). If the copy
+// cannot be stored, nothing is written; if the decks cannot be written, the
+// new copy is removed again so a retry on a full phone adds no more.
 function saveCustomDecks(decks) {
+  let copyKey = null
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY)
+    if (isDamaged(stored)) {
+      let stamp = Date.now()
+      while (localStorage.getItem(`${STORAGE_KEY}-damaged-${stamp}`) !== null)
+        stamp++
+      copyKey = `${STORAGE_KEY}-damaged-${stamp}`
+      localStorage.setItem(copyKey, stored)
+    }
+  } catch {
+    return false
+  }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(decks))
     return true
   } catch {
+    if (copyKey !== null) {
+      try {
+        localStorage.removeItem(copyKey)
+      } catch {
+        // Nothing more to do; the original is still in place.
+      }
+    }
     return false
   }
 }

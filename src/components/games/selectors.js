@@ -117,3 +117,14 @@ export const pickPlayingGame = (games, progressBySlug, now) => {
     complete: items.length > 0 && nextUp === null,
   }
 }
+
+// The status word on the HUD. A failed save or first load must not read as
+// "editing" (STATUS_LIGHTS in VisorHud.jsx has no entry for the two error
+// texts, so their lights stay off).
+export const statusLabel = ({ status, canEdit, loaded }) => {
+  if (status === "loading") return "loading…"
+  if (status === "saving") return "saving…"
+  if (status === "error" && !loaded) return "not loaded"
+  if (status === "error" && canEdit) return "not saved"
+  return canEdit ? "editing" : "read-only"
+}
