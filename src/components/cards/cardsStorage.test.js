@@ -10,6 +10,7 @@ import {
   clearScore,
   createStore,
   declareWinner,
+  undoWin,
 } from "./cardsStorage.js"
 
 // Fake storage. `failSet(key)` / `failGet` make single calls throw.
@@ -184,6 +185,89 @@ describe("addWin", () => {
       a: 1,
       b: 0,
       played: 1,
+    })
+  })
+})
+
+describe("undoWin", () => {
+  it("add then undo gives the start state for a new row", () => {
+    const start = { rummy: { a: 1, b: 0, played: 1 } }
+    const out = undoWin(addWin(start, "war", "b"), "war", "b")
+    expect(out).toEqual(start)
+    expect(Object.hasOwn(out, "war")).toBe(false)
+  })
+
+  it("add then undo gives the start state for an existing row", () => {
+    const start = { rummy: { a: 2, b: 1, played: 3 } }
+    for (const who of ["a", "b"]) {
+      expect(undoWin(addWin(start, "rummy", who), "rummy", who)).toEqual(start)
+    }
+  })
+
+  it("takes 1 from that player and from played, not the other player", () => {
+    const input = { rummy: { a: 2, b: 1, played: 3 } }
+    const snapshot = structuredClone(input)
+    const out = undoWin(input, "rummy", "a")
+    expect(out.rummy).toEqual({ a: 1, b: 1, played: 2 })
+    expect(out.rummy).not.toBe(input.rummy)
+    expect(input).toEqual(snapshot)
+  })
+
+  it("keeps a row that still has a win, even when played reaches 0", () => {
+    const start = { x: { a: 3, b: 2, played: 0 } }
+    const added = addWin(start, "x", "a")
+    expect(added.x).toEqual({ a: 4, b: 2, played: 1 })
+    expect(undoWin(added, "x", "a")).toEqual(start)
+    // played never goes below 0
+    expect(undoWin(start, "x", "a").x).toEqual({ a: 2, b: 2, played: 0 })
+  })
+
+  it("removes the row only when a, b and played are all 0", () => {
+    expect(undoWin({ x: { a: 1, b: 0, played: 1 } }, "x", "a")).toEqual({})
+    expect(undoWin({ x: { a: 1, b: 0, played: 0 } }, "x", "a")).toEqual({})
+    expect(undoWin({ x: { a: 1, b: 0, played: 2 } }, "x", "a").x).toEqual({
+      a: 0,
+      b: 0,
+      played: 1,
+    })
+  })
+
+  it("returns the input itself for a missing row or a 0 count", () => {
+    const input = { x: { a: 0, b: 2, played: 2 } }
+    const snapshot = structuredClone(input)
+    expect(undoWin(input, "missing", "a")).toBe(input)
+    expect(undoWin(input, "x", "a")).toBe(input)
+    expect(undoWin({}, "constructor", "a")).toEqual({})
+    expect(undoWin(input, "x", "c")).toBe(input)
+    expect(input).toEqual(snapshot)
+  })
+
+  it("leaves the other rows untouched", () => {
+    const input = {
+      rummy: { a: 2, b: 1, played: 3 },
+      war: { a: 1, b: 1, played: 2 },
+    }
+    const out = undoWin(input, "war", "b")
+    expect(out.rummy).toBe(input.rummy)
+    expect(out.war).toEqual({ a: 1, b: 0, played: 1 })
+  })
+
+  it("through the store: a win added by a second store survives the undo", () => {
+    const storage = makeStorage()
+    const one = open(storage)
+    const two = open(storage)
+    one.change(win("rummy", "a"))
+    two.change(win("rummy", "b"))
+    const result = one.change(s => ({
+      ...s,
+      leaderboard: undoWin(s.leaderboard, "rummy", "a"),
+    }))
+    expect(result.saved).toBe(true)
+    expect(result.state.leaderboard).toEqual({
+      rummy: { a: 0, b: 1, played: 1 },
+    })
+    expect(JSON.parse(storage.getItem(STORAGE_KEY)).leaderboard).toEqual({
+      rummy: { a: 0, b: 1, played: 1 },
     })
   })
 })

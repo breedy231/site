@@ -47,6 +47,29 @@ export function addWin(leaderboard, gameId, winnerKey) {
   }
 }
 
+// Returns a new leaderboard with one win taken back; the input is not changed.
+// Takes 1 from that player and from `played` (never below 0). The row is
+// removed only when a, b and played are all 0: a repaired row can have wins and
+// `played: 0`. A missing row, or a player with 0 wins, returns the input itself.
+export function undoWin(leaderboard, gameId, winnerKey) {
+  if (winnerKey !== "a" && winnerKey !== "b") return leaderboard
+  if (!has(leaderboard, gameId)) return leaderboard
+  const row = leaderboard[gameId]
+  if (!(row?.[winnerKey] > 0)) return leaderboard
+  const next = {
+    a: (row.a || 0) - (winnerKey === "a" ? 1 : 0),
+    b: (row.b || 0) - (winnerKey === "b" ? 1 : 0),
+    played: Math.max(0, (row.played || 0) - 1),
+  }
+  // fromEntries defines own properties, so an id like "__proto__" is safe.
+  const empty = next.a === 0 && next.b === 0 && next.played === 0
+  return Object.fromEntries(
+    Object.entries(leaderboard)
+      .map(([id, value]) => [id, id === gameId ? next : value])
+      .filter(([id]) => !(empty && id === gameId)),
+  )
+}
+
 // A count is a whole number of 0 or more. Returns { value, ok }: a numeric
 // string such as "3" is turned into a number (not ok); other bad values give 0.
 function cleanCount(raw) {

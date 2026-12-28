@@ -10,6 +10,7 @@ import {
   clearScore,
   createStore,
   declareWinner,
+  undoWin,
 } from "./cards/cardsStorage"
 
 // Offline-first, fully client-side card-game reference + scorekeeper +
@@ -293,7 +294,7 @@ function GameDetail({
 
 // --- leaderboard -------------------------------------------------------------
 
-function Leaderboard({ players, leaderboard, onClear }) {
+function Leaderboard({ players, leaderboard, lastWin, onUndo, onClear }) {
   const totals = useMemo(() => {
     let a = 0
     let b = 0
@@ -314,6 +315,8 @@ function Leaderboard({ players, leaderboard, onClear }) {
         .filter(r => r.row && r.row.played > 0),
     [leaderboard],
   )
+
+  const lastGame = lastWin && cardGames.find(g => g.id === lastWin.gameId)
 
   return (
     <div className="mt-6">
@@ -369,6 +372,16 @@ function Leaderboard({ players, leaderboard, onClear }) {
         </p>
       )}
 
+      {lastWin && (
+        <button
+          onClick={onUndo}
+          className="mt-4 w-full rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium break-words text-gray-700 active:scale-95 dark:border-gray-600 dark:text-gray-200"
+        >
+          Undo last win ({lastGame ? lastGame.name : lastWin.gameId},{" "}
+          {players[lastWin.winnerKey]})
+        </button>
+      )}
+
       {totals.played > 0 && (
         <button
           onClick={onClear}
@@ -405,6 +418,8 @@ const CardGames = () => {
   const [tab, setTab] = useState("library") // library | players | board
   const [openId, setOpenId] = useState(null)
   const [filter, setFilter] = useState("all") // all | quick | strategic
+  // The last win recorded in this tab, { gameId, winnerKey }, or null. Not saved.
+  const [lastWin, setLastWin] = useState(null)
 
   const { players, leaderboard } = state
 
@@ -441,6 +456,7 @@ const CardGames = () => {
       leaderboard: addWin(prev.leaderboard, gameId, winnerKey),
     }))
     setState(result.state)
+    setLastWin({ gameId, winnerKey })
     // Clear the score only once the win is saved; otherwise it stays so the
     // win can be recorded again after a reload.
     const game = cardGames.find(g => g.id === gameId)
@@ -451,6 +467,19 @@ const CardGames = () => {
     setOpenId(null)
   }
 
+  // Takes one win from what is stored now (another tab's wins are kept).
+  function undoLastWin() {
+    if (!lastWin) return
+    const { gameId, winnerKey } = lastWin
+    setState(
+      store.change(prev => ({
+        ...prev,
+        leaderboard: undoWin(prev.leaderboard, gameId, winnerKey),
+      })).state,
+    )
+    setLastWin(null)
+  }
+
   function clearBoard() {
     if (
       typeof window !== "undefined" &&
@@ -459,6 +488,7 @@ const CardGames = () => {
       return
     }
     setState(store.change(prev => ({ ...prev, leaderboard: {} })).state)
+    setLastWin(null)
   }
 
   const games = useMemo(() => {
@@ -615,6 +645,8 @@ const CardGames = () => {
         <Leaderboard
           players={players}
           leaderboard={leaderboard}
+          lastWin={lastWin}
+          onUndo={undoLastWin}
           onClear={clearBoard}
         />
       )}
