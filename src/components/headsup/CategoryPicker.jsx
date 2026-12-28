@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import {
   loadCustomDecks,
@@ -13,6 +13,7 @@ import {
   readSharePayload,
 } from "./deckShare"
 import { loadSeenWords, clearSeenWords } from "./trendingSeen"
+import { createTrendingRequest } from "./trendingRequest"
 import CreateDeckScreen from "./CreateDeckScreen"
 import ImportDeckPrompt from "./ImportDeckPrompt"
 
@@ -90,6 +91,21 @@ const CategoryPicker = ({ decks, onSelect }) => {
 
   const showToast = message => setToast({ message, key: Date.now() })
 
+  // A slow "Now Trending" answer must not replace the screen after the player
+  // has moved on (another deck, the create form, an import prompt).
+  const trendingRef = useRef(null)
+  if (trendingRef.current === null)
+    trendingRef.current = createTrendingRequest()
+  const cancelTrending = () => {
+    trendingRef.current.cancel()
+    setTrendingLoading(false)
+  }
+
+  useEffect(() => {
+    const request = trendingRef.current
+    return () => request.cancel()
+  }, [])
+
   useEffect(() => {
     setCustomDecks(loadCustomDecks())
   }, [])
@@ -103,7 +119,10 @@ const CategoryPicker = ({ decks, onSelect }) => {
       if (payload == null) return
       try {
         const shared = await decodeDeck(payload)
-        if (!cancelled) setPendingImport(shared)
+        if (!cancelled) {
+          cancelTrending()
+          setPendingImport(shared)
+        }
       } catch (err) {
         clearShareHash()
         if (!cancelled)
@@ -208,11 +227,9 @@ const CategoryPicker = ({ decks, onSelect }) => {
     setTrendingLoading(true)
     setTrendingError(null)
     try {
-      const res = await fetch("/.netlify/functions/trending")
-      if (!res.ok) throw new Error("Request failed")
-      const data = await res.json()
-      const fetched = Array.isArray(data.words) ? data.words : []
-      if (fetched.length === 0) throw new Error("Empty word list")
+      const fetched = await trendingRef.current.run()
+      // Cancelled: the screen has moved on, and a newer run may own the label.
+      if (fetched === null) return
       const seen = loadSeenWords()
       let words = fetched.filter(word => !seen[word])
       if (words.length < MIN_TRENDING_WORDS) {
@@ -361,7 +378,10 @@ const CategoryPicker = ({ decks, onSelect }) => {
           ))}
 
           <button
-            onClick={() => setCreating(true)}
+            onClick={() => {
+              cancelTrending()
+              setCreating(true)
+            }}
             className="w-full rounded-lg border-2 border-dashed border-gray-400 p-4 text-xl text-gray-600 transition-colors hover:border-gray-500 hover:text-gray-800 dark:border-gray-500 dark:text-gray-300 dark:hover:border-gray-400 dark:hover:text-gray-100"
           >
             ＋ Create your own deck
