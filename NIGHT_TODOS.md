@@ -19,3 +19,4 @@
 - src/components/headsup/HeadsUpGame.jsx (rotation effect, "Landscape gate"): a rotate pause resumes on rotating back even if the page is hidden, so the clock can run in the background; consider guarding with `document.visibilityState !== "hidden"` (spec 63 left the portrait pause out of scope).
 - src/components/headsup/HeadsUpGame.jsx (visibilitychange listener from spec 63): consider also calling `pauseIfHidden` on `pagehide` as a backup for browsers that freeze the page without a visibilitychange; not verified on a device.
 - src/components/headsup/PlayScreen.jsx:98: the "Paused" screen gives no hint when the reason is `hidden`; a short line like "You left the page" might help.
+- src/components/CardGames.jsx:405 "Quick" filter tests `g.tags.length === "quick"` (tags.length is a field name in src/data/cardGames.ts, not a count); likely should be `g.tags.length` vs the field value, so the filter probably shows nothing — check the data.

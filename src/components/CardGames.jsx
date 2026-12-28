@@ -1,45 +1,15 @@
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { cardGames } from "../data/cardGames"
+import {
+  STORAGE_KEY,
+  addWin,
+  cleanCards,
+  createStore,
+} from "./cards/cardsStorage"
 
 // Offline-first, fully client-side card-game reference + scorekeeper +
-// leaderboard. Mirrors the site's localStorage pattern (hydrate on mount,
-// persist on every change, JSON.parse guarded by try/catch). No network calls.
-
-const STORAGE_KEY = "cards-tracker-v1"
-
-const DEFAULT_STATE = {
-  players: { a: "Brendan", b: "Scott" },
-  // leaderboard[gameId] = { a: winsForPlayerA, b: winsForPlayerB, played }
-  leaderboard: {},
-}
-
-function loadState() {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    if (!stored) return DEFAULT_STATE
-    const parsed = JSON.parse(stored)
-    return {
-      players: {
-        a: parsed?.players?.a || DEFAULT_STATE.players.a,
-        b: parsed?.players?.b || DEFAULT_STATE.players.b,
-      },
-      leaderboard:
-        parsed && typeof parsed.leaderboard === "object" && parsed.leaderboard
-          ? parsed.leaderboard
-          : {},
-    }
-  } catch {
-    return DEFAULT_STATE
-  }
-}
-
-function saveState(state) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // storage unavailable — state just isn't persisted this session
-  }
-}
+// leaderboard. Storage (read again before every save, damaged text kept as a
+// copy) lives in cards/cardsStorage.js. No network calls.
 
 // --- small UI helpers --------------------------------------------------------
 
@@ -384,49 +354,38 @@ function Leaderboard({ players, leaderboard, onClear }) {
 // --- root --------------------------------------------------------------------
 
 const CardGames = () => {
-  const [hydrated, setHydrated] = useState(false)
-  const [state, setState] = useState(DEFAULT_STATE)
+  // One store for the component's life (client-only island, so reading
+  // localStorage during the first render is safe).
+  const storeRef = useRef(null)
+  if (storeRef.current === null) {
+    storeRef.current = createStore(() => localStorage, STORAGE_KEY, cleanCards)
+  }
+  const store = storeRef.current
+  const [state, setState] = useState(() => store.getState())
   const [tab, setTab] = useState("library") // library | players | board
   const [openId, setOpenId] = useState(null)
   const [filter, setFilter] = useState("all") // all | quick | strategic
 
-  // Hydrate from localStorage once on mount.
-  useEffect(() => {
-    setState(loadState())
-    setHydrated(true)
-  }, [])
-
-  // Persist on every change, but only after the first hydrate so we don't
-  // clobber stored state with defaults on the initial render.
-  useEffect(() => {
-    if (!hydrated) return
-    saveState(state)
-  }, [state, hydrated])
-
   const { players, leaderboard } = state
 
+  // Each change reads storage again and saves on top of what is there, so
+  // another tab's wins are kept. Called from event handlers only.
   function setPlayerName(key, value) {
-    setState(prev => ({
-      ...prev,
-      players: { ...prev.players, [key]: value },
-    }))
+    setState(
+      store.change(prev => ({
+        ...prev,
+        players: { ...prev.players, [key]: value },
+      })).state,
+    )
   }
 
   function recordWin(gameId, winnerKey) {
-    setState(prev => {
-      const row = prev.leaderboard[gameId] || { a: 0, b: 0, played: 0 }
-      return {
+    setState(
+      store.change(prev => ({
         ...prev,
-        leaderboard: {
-          ...prev.leaderboard,
-          [gameId]: {
-            a: row.a + (winnerKey === "a" ? 1 : 0),
-            b: row.b + (winnerKey === "b" ? 1 : 0),
-            played: row.played + 1,
-          },
-        },
-      }
-    })
+        leaderboard: addWin(prev.leaderboard, gameId, winnerKey),
+      })).state,
+    )
     setTab("board")
     setOpenId(null)
   }
@@ -438,7 +397,7 @@ const CardGames = () => {
     ) {
       return
     }
-    setState(prev => ({ ...prev, leaderboard: {} }))
+    setState(store.change(prev => ({ ...prev, leaderboard: {} })).state)
   }
 
   const games = useMemo(() => {
