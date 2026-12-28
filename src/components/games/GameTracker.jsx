@@ -9,6 +9,7 @@ import {
   isItemDone,
   pickNextUp,
   pickWaypoints,
+  statusLabel,
   steamUnlockAt,
 } from "./selectors"
 import { kindBadge, resolveKinds } from "./kinds"
@@ -319,14 +320,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
       </div>
     )
 
-  const statusText =
-    status === "loading"
-      ? "loading…"
-      : status === "saving"
-        ? "saving…"
-        : canEdit
-          ? "editing"
-          : "read-only"
+  const statusText = statusLabel({ status, canEdit, loaded })
 
   const errorBanner = error && (
     <div

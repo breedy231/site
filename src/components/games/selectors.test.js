@@ -5,6 +5,7 @@ import {
   pickNextUp,
   pickPlayingGame,
   pickWaypoints,
+  statusLabel,
 } from "./selectors"
 import { DEFAULT_KINDS, KIND_COLORS, kindBadge, resolveKinds } from "./kinds"
 
@@ -326,5 +327,64 @@ describe("canAddCustom", () => {
   })
   it("counts only the region asked about", () => {
     expect(canAddCustom({ r1: list(100), r2: list(5) }, "r2")).toBe(true)
+  })
+})
+
+describe("statusLabel", () => {
+  const rows = [
+    [
+      "loading",
+      { status: "loading", canEdit: false, loaded: false },
+      "loading…",
+    ],
+    [
+      "loading beats the rest",
+      { status: "loading", canEdit: true, loaded: true },
+      "loading…",
+    ],
+    ["saving", { status: "saving", canEdit: true, loaded: true }, "saving…"],
+    [
+      "saving while locked",
+      { status: "saving", canEdit: false, loaded: true },
+      "saving…",
+    ],
+    [
+      "error, first load failed",
+      { status: "error", canEdit: false, loaded: false },
+      "not loaded",
+    ],
+    [
+      "error, first load failed beats canEdit",
+      { status: "error", canEdit: true, loaded: false },
+      "not loaded",
+    ],
+    [
+      "error, loaded, can edit",
+      { status: "error", canEdit: true, loaded: true },
+      "not saved",
+    ],
+    [
+      "error, loaded, locked",
+      { status: "error", canEdit: false, loaded: true },
+      "read-only",
+    ],
+    [
+      "idle, can edit",
+      { status: "idle", canEdit: true, loaded: true },
+      "editing",
+    ],
+    [
+      "idle, locked",
+      { status: "idle", canEdit: false, loaded: true },
+      "read-only",
+    ],
+    [
+      "saved, can edit",
+      { status: "saved", canEdit: true, loaded: true },
+      "editing",
+    ],
+  ]
+  it.each(rows)("%s", (_name, args, label) => {
+    expect(statusLabel(args)).toBe(label)
   })
 })
