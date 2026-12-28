@@ -4,6 +4,7 @@ import { BookDisplay, WatchDisplay, TrackDisplay } from "./mediaDisplay"
 import { readTrackerKey, saveTrackerKey } from "./trackerKey"
 import { beginLogin } from "./traktOAuth"
 import { loadPlayingGame } from "./games/playing"
+import { topTracksHeading } from "./listeningHeading"
 
 const getApiUrl = endpoint => {
   const isDevelopment = import.meta.env.DEV
@@ -305,7 +306,9 @@ const NowPage = ({ games = [] }) => {
                 )}
                 {musicData.topTracks.length > 0 && (
                   <div>
-                    <h3 className="mb-2 text-lg">Top Tracks This Week</h3>
+                    <h3 className="mb-2 text-lg">
+                      {topTracksHeading(musicData.updatedAt, new Date())}
+                    </h3>
                     {musicData.topTracks.map((track, index) => (
                       <TrackDisplay key={index} track={track} type="top" />
                     ))}
