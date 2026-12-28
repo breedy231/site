@@ -1,14 +1,20 @@
 ---
 import "../styles/global.css"
+import SocialMeta from "../components/SocialMeta.astro"
 
 // Full-bleed layout for themed game trackers: no site nav, the page itself is
 // the HUD. Zoom stays enabled (unlike GameLayout) since this is read, not played.
 interface Props {
   title?: string
+  description?: string
   themeColor?: string
 }
 
-const { title = "Brendan Reed", themeColor = "#000000" } = Astro.props
+const {
+  title = "Brendan Reed",
+  description = "A game progress tracker by Brendan Reed.",
+  themeColor = "#000000",
+} = Astro.props
 
 const cfBeaconToken = import.meta.env.PUBLIC_CF_BEACON_TOKEN
 const enableAnalytics = import.meta.env.PROD && Boolean(cfBeaconToken)
@@ -24,6 +30,7 @@ const enableAnalytics = import.meta.env.PROD && Boolean(cfBeaconToken)
     <meta name="theme-color" content={themeColor} />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <title>{title}</title>
+    <SocialMeta title={title} description={description} />
     {enableAnalytics && (
       <script
         is:inline

@@ -3,17 +3,21 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @font-face {
-  font-family: "Poppins Regular";
-  src: url("/fonts/Poppins/Poppins-Regular.ttf");
+  font-family: "Poppins";
+  src: url("/fonts/Poppins/Poppins-Regular-latin.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
 }
 
 @font-face {
-  font-family: "Poppins Bold";
-  src: url("/fonts/Poppins/Poppins-Bold.ttf");
+  font-family: "Poppins";
+  src: url("/fonts/Poppins/Poppins-Bold-latin.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
 }
 
 body {
-  font-family: "Poppins Regular";
+  font-family: "Poppins", system-ui, sans-serif;
   background-color: #fff;
   color: #111827;
   transition-property: color, background-color;
@@ -27,5 +31,5 @@ body {
 }
 
 div {
-  font-family: "Poppins Regular";
+  font-family: "Poppins", system-ui, sans-serif;
 }

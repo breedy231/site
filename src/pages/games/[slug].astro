@@ -26,11 +26,16 @@ const notesHtml = entry.data.notes
   ? await marked.parse(entry.data.notes)
   : undefined
 const pageTitle = `${entry.data.title} — Brendan Reed`
+const description = `Brendan Reed's progress through ${entry.data.title}.`
 const themeBg = THEME_BG[entry.data.theme]
 ---
 
 {themeBg ? (
-  <TrackerLayout title={pageTitle} themeColor={themeBg}>
+  <TrackerLayout
+    title={pageTitle}
+    description={description}
+    themeColor={themeBg}
+  >
     <GameTracker
       client:load
       game={entry.data}
@@ -39,7 +44,7 @@ const themeBg = THEME_BG[entry.data.theme]
     />
   </TrackerLayout>
 ) : (
-  <BaseLayout title={pageTitle}>
+  <BaseLayout title={pageTitle} description={description}>
     <GameTracker client:load game={entry.data} notesHtml={notesHtml} />
   </BaseLayout>
 )}

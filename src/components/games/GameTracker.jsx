@@ -355,7 +355,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
         />
         {fullBleed && (
           <a
-            href="/games"
+            href="/games/"
             className="hud-label mx-auto mt-4 block max-w-xl text-center text-[0.6rem] opacity-70"
           >
             ‹ All games

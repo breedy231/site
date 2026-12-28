@@ -9,14 +9,17 @@ const itemCount = game =>
   game.data.regions.reduce((sum, region) => sum + region.items.length, 0)
 ---
 
-<BaseLayout title="Games — Brendan Reed">
+<BaseLayout
+  title="Games — Brendan Reed"
+  description="Progress trackers for the games Brendan Reed is playing."
+>
   <div class="mx-auto max-w-2xl p-4 font-sans text-gray-900 dark:text-white">
     <h1 class="mb-4 text-3xl leading-tight font-normal">Games</h1>
     <ul class="space-y-3">
       {games.map(game => (
         <li>
           <a
-            href={`/games/${game.data.slug}`}
+            href={`/games/${game.data.slug}/`}
             class="block rounded border border-gray-300 p-4 dark:border-gray-600"
           >
             <span class="block text-lg leading-tight underline decoration-red-500 underline-offset-2">
