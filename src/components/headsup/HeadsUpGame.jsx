@@ -102,6 +102,16 @@ const HeadsUpGame = () => {
     const current = stateRef.current
     if (current.phase !== "playing") return
     if (current.paused) {
+      // Paused because the page was hidden: if the phone is still upright,
+      // wait for landscape (the rotation effect resumes) rather than start
+      // the clock in portrait.
+      if (
+        current.pauseReason === "hidden" &&
+        window.matchMedia("(orientation: portrait)").matches
+      ) {
+        dispatch({ type: "AWAIT_LANDSCAPE" })
+        return
+      }
       timerRef.current.resume()
       dispatch({ type: "RESUME" })
     } else {
@@ -114,6 +124,8 @@ const HeadsUpGame = () => {
   // straight from the visibilitychange event (not via state and an effect):
   // a phone can freeze the page before an effect runs, and the timer would
   // then end the round on return. Coming back shows "Paused"; no auto-resume.
+  // A round paused by rotating is also marked hidden, so rotating back (in a
+  // pocket, on unlock) does not resume it.
   const pauseIfHidden = useCallback(() => {
     if (
       shouldPauseForHidden(

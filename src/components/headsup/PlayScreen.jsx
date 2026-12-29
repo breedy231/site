@@ -96,6 +96,9 @@ const PlayScreen = ({
         ) : (
           <>
             <div className="text-3xl font-bold text-white">Paused</div>
+            {pauseReason === "hidden" && (
+              <p className="text-gray-300">You left the page.</p>
+            )}
             <button
               onClick={onTogglePause}
               className="w-64 rounded-lg bg-green-500 p-4 text-xl text-white shadow hover:bg-green-600"

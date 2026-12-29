@@ -13,9 +13,7 @@
 - src/components/headsup/CategoryPicker.jsx:20 TOAST_MS 2200 is short for the 68-char save-failure toast; consider ~5000 for failures, `role="alert"` for them, and an inline error inside ImportDeckPrompt (toast bg-gray-900 blends into the bg-gray-900/70 scrim in light mode) (designer review of spec 58).
 - netlify/functions/trakt-token.js:123-127 a failed code exchange logs Trakt's `data.error` and throws `data.error_description` into the 500 answer the page shows (spec 60 left this file out; could use `oauthErrorCode`-style filtering).
 - netlify/functions/history.js:98 logs the whole body of a failed history fetch (not a token reply; check against the spec 41 rule).
-- src/components/headsup/HeadsUpGame.jsx (rotation effect, "Landscape gate"): a rotate pause resumes on rotating back even if the page is hidden, so the clock can run in the background; consider guarding with `document.visibilityState !== "hidden"` (spec 63 left the portrait pause out of scope).
 - src/components/headsup/HeadsUpGame.jsx (visibilitychange listener from spec 63): consider also calling `pauseIfHidden` on `pagehide` as a backup for browsers that freeze the page without a visibilitychange; not verified on a device.
-- src/components/headsup/PlayScreen.jsx:98: the "Paused" screen gives no hint when the reason is `hidden`; a short line like "You left the page" might help.
 - src/components/CardGames.jsx (recordWin): when the win's save fails the board still shows the win with no notice; consider a "not saved, score kept" line (designer, spec 66).
 - src/components/CardGames.jsx (Scorekeeper Cancel): Cancel now wipes the stored score in one tap, right under "Record win"; consider relabel "Clear score" or a confirm (designer, spec 66).
 - src/components/CardGames.jsx (GameDetail): button still says "Start scoring this game" when a score exists; consider "Resume scoring (5 – 3)" (designer, spec 66).
@@ -24,3 +22,6 @@
 - src/components/games/GameTracker.jsx:394 plain-layout header: "12/40 · not loaded" could wrap at 320px (shrink-0 column, no `whitespace-nowrap`); check "not saved"/"not loaded" at 390px and 320px, light and dark, in the morning (designer, spec 68; night agent could not look).
 - public/lang/index.html:1125 applyState() sets startEl.value on every refresh, so an open date picker can snap back to the server date (spec 72 review nit)
 - public/lang/index.html pageVisible(): an online event that arrives while a send is running is dropped; if that send then fails with no new mark, unsent marks wait for the next tap or tab switch (spec 72 code-expert; needs a remembered 'again' flag, not in the spec)
+- src/components/headsup/HeadsUpGame.jsx togglePause: Space/Esc on the "Rotate your phone" overlay resumes a rotate pause while still portrait (desktop keyboard; domain-expert, spec 73).
+- src/components/headsup/PlayScreen.jsx: after "You left the page." a Resume tap in portrait switches to "Rotate your phone" with no hint beforehand; consider "Turn the phone sideways to continue." (human-advocate, spec 73).
+- src/components/headsup/HeadsUpGame.jsx togglePause (spec 73): reads live matchMedia while the rotation effect uses the isPortrait state; if the state ever lags, AWAIT_LANDSCAPE could leave a rotate overlay in landscape. Check on a phone; fix would be setIsPortrait(...) there (human-advocate, code-expert).
