@@ -9,7 +9,6 @@
 - src/components/games/progressSync.js (reloadThenSend): can start a GET while a quiet refresh runs (rare: only when baseVersion is null); the refresh answer is dropped, so state is safe
 - src/components/games/progressSync.js (runLoad): `.catch` also catches a throw from `onState`/`onStatus` and would count it as a failed load (same shape as before spec 52)
 - src/components/games/progressSync.js (verifyKey): a key typed while the first load is failing is not tested when the load recovers; a wrong key shows up on the first tap (401)
-- public/lang/index.html:755 (loadLocal): a phone copy that is an object without `checked` (e.g. `{}`) is accepted as state, so `setMark` throws on `state.checked[id]` until the server copy replaces it
 - src/components/headsup/CategoryPicker.jsx:~160 a failed deck delete gives no message (deck just stays); spec 58 only covers save/import (designer + domain reviewers suggested a toast).
 - src/components/headsup/CategoryPicker.jsx:20 TOAST_MS 2200 is short for the 68-char save-failure toast; consider ~5000 for failures, `role="alert"` for them, and an inline error inside ImportDeckPrompt (toast bg-gray-900 blends into the bg-gray-900/70 scrim in light mode) (designer review of spec 58).
 - netlify/functions/trakt-token.js:123-127 a failed code exchange logs Trakt's `data.error` and throws `data.error_description` into the 500 answer the page shows (spec 60 left this file out; could use `oauthErrorCode`-style filtering).
@@ -17,7 +16,6 @@
 - src/components/headsup/HeadsUpGame.jsx (rotation effect, "Landscape gate"): a rotate pause resumes on rotating back even if the page is hidden, so the clock can run in the background; consider guarding with `document.visibilityState !== "hidden"` (spec 63 left the portrait pause out of scope).
 - src/components/headsup/HeadsUpGame.jsx (visibilitychange listener from spec 63): consider also calling `pauseIfHidden` on `pagehide` as a backup for browsers that freeze the page without a visibilitychange; not verified on a device.
 - src/components/headsup/PlayScreen.jsx:98: the "Paused" screen gives no hint when the reason is `hidden`; a short line like "You left the page" might help.
-- src/components/CardGames.jsx:405 "Quick" filter tests `g.tags.length === "quick"` (tags.length is a field name in src/data/cardGames.ts, not a count); likely should be `g.tags.length` vs the field value, so the filter probably shows nothing — check the data.
 - src/components/CardGames.jsx (recordWin): when the win's save fails the board still shows the win with no notice; consider a "not saved, score kept" line (designer, spec 66).
 - src/components/CardGames.jsx (Scorekeeper Cancel): Cancel now wipes the stored score in one tap, right under "Record win"; consider relabel "Clear score" or a confirm (designer, spec 66).
 - src/components/CardGames.jsx (GameDetail): button still says "Start scoring this game" when a score exists; consider "Resume scoring (5 – 3)" (designer, spec 66).

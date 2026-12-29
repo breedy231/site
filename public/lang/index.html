@@ -744,6 +744,9 @@
     // the phone, then POST the result if the list is not empty. One at a time.
     var running = false;
     var loaded = false;     // a GET has succeeded on this page
+    // start() has been called (the page has a login). Before that, flush() and
+    // pageVisible() do nothing: a GET would only answer 401 and set `waiting`.
+    var started = false;
     // The login cookie ran out (401): nothing is sent or fetched until resume().
     var waiting = false;
     var UNAUTHORIZED = {};  // what request() gives for a 401 on a GET
@@ -984,13 +987,15 @@
     // Page is going away: start the normal send now (it cancels the wait). Nothing
     // while a send runs or while a login is needed.
     function flush(){
-      if(waiting || running) return;
+      if(!started || waiting || running) return;
       if(hasUnsent()) runSend(false, true);
     }
 
     // Render the phone copy with the list on top, then take the server copy (it
     // replaces the phone copy; the list goes on top of it).
     function start(){
+      started = true;
+      waiting = false; // the page calls this only when it has a login
       loadLocal();
       applyList(state, readList());
       onState(state);
@@ -1002,7 +1007,7 @@
       flush: flush,
       // The page became visible: send what is unsent (a failed send is tried again).
       pageVisible: function(){
-        if(!running && !waiting && hasUnsent()) runSend(false, false);
+        if(started && !running && !waiting && hasUnsent()) runSend(false, false);
       },
       // The page has a login again: send what is unsent, or do the first load.
       resume: function(){

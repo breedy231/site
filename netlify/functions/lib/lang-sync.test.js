@@ -1930,3 +1930,54 @@ describe("unsent marks survive", () => {
     })
   })
 })
+
+describe("leaving the password screen and coming back, before start()", () => {
+  const LIST = "spanish-plan-v1-unsent"
+  const SERVER = () => ({ checked: { "w1a-d0": 1 }, start: "2026-11-02" })
+  const unsent = () =>
+    memoryStorage({ [LIST]: JSON.stringify({ marks: { "w1a-d5": 1 } }) })
+
+  for (const name of ["pageVisible", "flush"]) {
+    it(`${name}() makes no request before start(); start() then loads and sends`, async () => {
+      const server = fakeServer({ record: SERVER() })
+      server.status = 401 // no login yet
+      const { sync, loginNeeded } = make({ server, storage: unsent() })
+      sync[name]()
+      await tick(60000)
+      expect(server.gets).toBe(0)
+      expect(server.fetchFn).not.toHaveBeenCalled()
+      expect(loginNeeded).not.toHaveBeenCalled()
+
+      // the password is accepted
+      server.status = null
+      sync.start()
+      await tick(1000)
+      expect(sync.getState().checked).toEqual({ "w1a-d0": 1, "w1a-d5": 1 })
+      expect(server.posts).toHaveLength(1)
+      expect(server.posts[0].checked).toEqual({ "w1a-d0": 1, "w1a-d5": 1 })
+
+      // and later marks are sent
+      sync.setMark("w1a-d6", true)
+      await tick(1000)
+      expect(server.posts).toHaveLength(2)
+      expect(server.record.checked).toEqual({
+        "w1a-d0": 1,
+        "w1a-d5": 1,
+        "w1a-d6": 1,
+      })
+    })
+  }
+
+  it("start() after a 401 on its own first GET still works once the login is back (resume)", async () => {
+    const server = fakeServer({ record: SERVER() })
+    server.status = 401
+    const { sync, loginNeeded } = make({ server, storage: unsent() })
+    sync.start()
+    await tick(10)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    server.status = null
+    sync.resume()
+    await tick(1000)
+    expect(server.posts).toHaveLength(1)
+  })
+})
