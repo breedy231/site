@@ -25,3 +25,4 @@
 - src/components/headsup/HeadsUpGame.jsx togglePause: Space/Esc on the "Rotate your phone" overlay resumes a rotate pause while still portrait (desktop keyboard; domain-expert, spec 73).
 - src/components/headsup/PlayScreen.jsx: after "You left the page." a Resume tap in portrait switches to "Rotate your phone" with no hint beforehand; consider "Turn the phone sideways to continue." (human-advocate, spec 73).
 - src/components/headsup/HeadsUpGame.jsx togglePause (spec 73): reads live matchMedia while the rotation effect uses the isPortrait state; if the state ever lags, AWAIT_LANDSCAPE could leave a rotate overlay in landscape. Check on a phone; fix would be setIsPortrait(...) there (human-advocate, code-expert).
+- src/components/headsup/sounds.js:73 a fetch that never answers keeps loadPromise pending forever, so no later Start retries; needs a per-fetch timeout (reviewers flagged, outside spec 74)
