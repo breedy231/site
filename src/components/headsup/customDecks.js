@@ -105,12 +105,20 @@ export function createCustomDeck(title, words) {
   return saveCustomDecks([...existing, deck]) ? deck : null
 }
 
+// Returns the decks really stored afterwards, plus whether the delete took:
+// `deleted` is false if a deck with that id is still stored (the browser
+// refused the write), so callers can tell the player. An id that was never
+// stored counts as deleted.
+export function tryDeleteCustomDeck(id) {
+  saveCustomDecks(loadCustomDecks().filter(deck => deck.id !== id))
+  const decks = loadCustomDecks()
+  return { decks, deleted: !decks.some(deck => deck.id === id) }
+}
+
 // Returns the decks really stored afterwards, so a delete that could not be
 // saved doesn't hide a deck that comes back on the next load.
 export function deleteCustomDeck(id) {
-  const decks = loadCustomDecks().filter(deck => deck.id !== id)
-  saveCustomDecks(decks)
-  return loadCustomDecks()
+  return tryDeleteCustomDeck(id).decks
 }
 
 // Picks a title that doesn't clash (case-insensitively) with any deck in

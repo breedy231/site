@@ -9,8 +9,7 @@
 - src/components/games/progressSync.js (reloadThenSend): can start a GET while a quiet refresh runs (rare: only when baseVersion is null); the refresh answer is dropped, so state is safe
 - src/components/games/progressSync.js (runLoad): `.catch` also catches a throw from `onState`/`onStatus` and would count it as a failed load (same shape as before spec 52)
 - src/components/games/progressSync.js (verifyKey): a key typed while the first load is failing is not tested when the load recovers; a wrong key shows up on the first tap (401)
-- src/components/headsup/CategoryPicker.jsx:~160 a failed deck delete gives no message (deck just stays); spec 58 only covers save/import (designer + domain reviewers suggested a toast).
-- src/components/headsup/CategoryPicker.jsx:20 TOAST_MS 2200 is short for the 68-char save-failure toast; consider ~5000 for failures, `role="alert"` for them, and an inline error inside ImportDeckPrompt (toast bg-gray-900 blends into the bg-gray-900/70 scrim in light mode) (designer review of spec 58).
+- src/components/headsup/ImportDeckPrompt.jsx: an import error shows only as a toast; add an inline error inside the prompt (the dark toast bg-gray-900 blends into the bg-gray-900/70 scrim in light mode) (designer review of spec 58).
 - netlify/functions/trakt-token.js:123-127 a failed code exchange logs Trakt's `data.error` and throws `data.error_description` into the 500 answer the page shows (spec 60 left this file out; could use `oauthErrorCode`-style filtering).
 - netlify/functions/history.js:98 logs the whole body of a failed history fetch (not a token reply; check against the spec 41 rule).
 - src/components/headsup/HeadsUpGame.jsx (visibilitychange listener from spec 63): consider also calling `pauseIfHidden` on `pagehide` as a backup for browsers that freeze the page without a visibilitychange; not verified on a device.

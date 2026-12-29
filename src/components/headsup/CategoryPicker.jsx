@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion"
 import {
   loadCustomDecks,
   createCustomDeck,
-  deleteCustomDeck,
+  tryDeleteCustomDeck,
   importCustomDeck,
 } from "./customDecks"
 import {
@@ -19,9 +19,13 @@ import ImportDeckPrompt from "./ImportDeckPrompt"
 
 const MIN_TRENDING_WORDS = 10
 const TOAST_MS = 2200
+// Failure messages are longer and matter more, so they stay up longer.
+const FAILURE_TOAST_MS = 5000
 
 const SAVE_FAILED =
   "Couldn't save the deck. This browser's storage is full or blocked."
+const DELETE_FAILED =
+  "Couldn't delete the deck. This browser's storage is full or blocked."
 
 const IMPORT_ERRORS = {
   version: "That deck is from a newer version — reload and try again",
@@ -89,7 +93,14 @@ const CategoryPicker = ({ decks, onSelect }) => {
   const [pendingImport, setPendingImport] = useState(null)
   const [toast, setToast] = useState(null)
 
-  const showToast = message => setToast({ message, key: Date.now() })
+  // A failure toast stays longer and is announced (role="alert").
+  const showToast = (message, { failure = false } = {}) =>
+    setToast({
+      message,
+      key: Date.now(),
+      failure,
+      duration: failure ? FAILURE_TOAST_MS : TOAST_MS,
+    })
 
   // A slow "Now Trending" answer must not replace the screen after the player
   // has moved on (another deck, the create form, an import prompt).
@@ -126,7 +137,9 @@ const CategoryPicker = ({ decks, onSelect }) => {
       } catch (err) {
         clearShareHash()
         if (!cancelled)
-          showToast(IMPORT_ERRORS[err.code] || IMPORT_ERROR_FALLBACK)
+          showToast(IMPORT_ERRORS[err.code] || IMPORT_ERROR_FALLBACK, {
+            failure: true,
+          })
       }
     }
     checkHash()
@@ -159,14 +172,14 @@ const CategoryPicker = ({ decks, onSelect }) => {
 
   useEffect(() => {
     if (!toast) return
-    const timeout = setTimeout(() => setToast(null), TOAST_MS)
+    const timeout = setTimeout(() => setToast(null), toast.duration)
     return () => clearTimeout(timeout)
   }, [toast])
 
   const handleSaveDeck = (title, words) => {
     // On failure the form stays open with its text.
     if (!createCustomDeck(title, words)) {
-      showToast(SAVE_FAILED)
+      showToast(SAVE_FAILED, { failure: true })
       return
     }
     setCustomDecks(loadCustomDecks())
@@ -174,8 +187,10 @@ const CategoryPicker = ({ decks, onSelect }) => {
   }
 
   const handleDeleteDeck = id => {
-    setCustomDecks(deleteCustomDeck(id))
+    const { decks, deleted } = tryDeleteCustomDeck(id)
+    setCustomDecks(decks)
     setConfirmDeleteId(null)
+    if (!deleted) showToast(DELETE_FAILED, { failure: true })
   }
 
   const handleShareDeck = async deck => {
@@ -188,13 +203,15 @@ const CategoryPicker = ({ decks, onSelect }) => {
           err.code === "too-large"
             ? "This deck is too big to share"
             : "Couldn't make a share link",
+          { failure: true },
         )
         return
       }
     }
     const outcome = await shareLink(url, deck.title)
     if (outcome === "copied") showToast("Link copied")
-    else if (outcome === "failed") showToast("Couldn't share — try again")
+    else if (outcome === "failed")
+      showToast("Couldn't share — try again", { failure: true })
   }
 
   const handleImportDeck = () => {
@@ -204,7 +221,7 @@ const CategoryPicker = ({ decks, onSelect }) => {
     )
     // On failure the prompt and the link in the address bar stay.
     if (!deck) {
-      showToast(SAVE_FAILED)
+      showToast(SAVE_FAILED, { failure: true })
       return
     }
     setCustomDecks(loadCustomDecks())
@@ -260,7 +277,7 @@ const CategoryPicker = ({ decks, onSelect }) => {
         {toast && (
           <motion.div
             key={toast.key}
-            role="status"
+            role={toast.failure ? "alert" : "status"}
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 20 }}
