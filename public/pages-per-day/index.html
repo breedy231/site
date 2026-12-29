@@ -415,11 +415,18 @@
   }
 
   let lastResults = [];
+  // Each search gets a number. Only the newest search may show its answer, and
+  // not if an outside tap closed the dropdown (closedUpTo) or the title changed.
+  let searchSeq = 0;
+  let closedUpTo = 0;
+  let noticeTimer = null;
 
   // --- Optional lookup via Open Library ---
+  // Returns a list (maybe empty), or null when the search itself failed.
   async function searchBooks(q){
     try{
       const r = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=6&fields=key,title,author_name,first_publish_year,number_of_pages_median,cover_i`);
+      if(!r.ok) return null;
       const d = await r.json();
       if(!d.docs) return [];
       return d.docs.map(doc=>({
@@ -430,23 +437,37 @@
         year: doc.first_publish_year||null,
       }));
     }catch(e){
-      return [];
+      return null;
     }
   }
 
   lookupBtn.addEventListener('click', async ()=>{
     const q = titleInput.value.trim();
     if(q.length < 2) return;
+    const id = ++searchSeq;
+    clearTimeout(noticeTimer);
     lookupBtn.disabled = true;
     lookupBtn.textContent = '\u2026';
     dropdown.innerHTML = '<div class="dd-msg">Searching\u2026</div>';
     const books = await searchBooks(q);
+    const newest = id === searchSeq;
+    if(newest){
+      lookupBtn.disabled = false;
+      lookupBtn.textContent = 'Look up';
+    }
+    if(!newest || id <= closedUpTo || titleInput.value.trim() !== q){
+      if(newest) dropdown.innerHTML = '';
+      return;
+    }
+    if(!books){
+      dropdown.innerHTML = '<div class="dd-msg">Couldn\'t search. Check your connection, or enter pages by hand.</div>';
+      noticeTimer = setTimeout(()=>{ dropdown.innerHTML=''; }, 2000);
+      return;
+    }
     lastResults = books;
-    lookupBtn.disabled = false;
-    lookupBtn.textContent = 'Look up';
     if(!books.length){
       dropdown.innerHTML = '<div class="dd-msg">No results \u2014 enter pages manually</div>';
-      setTimeout(()=>{ dropdown.innerHTML=''; }, 2000);
+      noticeTimer = setTimeout(()=>{ dropdown.innerHTML=''; }, 2000);
       return;
     }
     dropdown.innerHTML = books.map((b,i)=>`
@@ -483,7 +504,10 @@
 
   // Close dropdown on outside click
   document.addEventListener('mousedown', e=>{
-    if(!e.target.closest('.search-wrap')) dropdown.innerHTML='';
+    if(!e.target.closest('.search-wrap')){
+      closedUpTo = searchSeq;
+      dropdown.innerHTML='';
+    }
   });
 
   function esc(s){ const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }

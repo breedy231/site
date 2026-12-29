@@ -124,7 +124,10 @@ describe("calculator left open overnight", () => {
   )
   const calcScript = scripts.filter(s => s.includes("// ppd:begin"))
 
-  function boot(saved) {
+  function boot(
+    saved,
+    { fetch = vi.fn(), setTimeout = vi.fn(), clearTimeout = vi.fn() } = {},
+  ) {
     const store = { "ppd-book": JSON.stringify(saved) }
     const setItem = vi.fn((k, v) => {
       store[k] = String(v)
@@ -145,6 +148,9 @@ describe("calculator left open overnight", () => {
           listeners[type] = fn
         },
         listeners,
+        disabled: false,
+        textContent: "",
+        querySelectorAll: () => [],
         set innerHTML(v) {
           this.html = v
         },
@@ -158,6 +164,13 @@ describe("calculator left open overnight", () => {
     const document = {
       visibilityState: "visible",
       getElementById: id => (els[id] ??= element()),
+      createElement: () => {
+        const div = { textContent: "" }
+        Object.defineProperty(div, "innerHTML", {
+          get: () => div.textContent,
+        })
+        return div
+      },
       addEventListener: (type, fn) => {
         docListeners[type] = fn
       },
@@ -174,9 +187,10 @@ describe("calculator left open overnight", () => {
       "window",
       "fetch",
       "setTimeout",
+      "clearTimeout",
       "CustomEvent",
       calcScript[0],
-    )(document, localStorage, window, vi.fn(), vi.fn(), class {})
+    )(document, localStorage, window, fetch, setTimeout, clearTimeout, class {})
     return {
       document,
       setItem,
@@ -184,6 +198,7 @@ describe("calculator left open overnight", () => {
       winListeners,
       result: () => els["result-slot"].innerHTML,
       min: () => els["deadline"].min,
+      els,
     }
   }
 
@@ -248,5 +263,250 @@ describe("calculator left open overnight", () => {
     const page = boot({ ...book, pagesRead: "-5" })
     expect(page.result()).toContain('<div class="m-val">300</div>')
     expect(page.result()).not.toContain("305")
+  })
+})
+
+describe("book lookup answers", () => {
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+    m => m[1],
+  )
+  const calcScript = scripts.find(s => s.includes("// ppd:begin"))
+
+  const FAILED =
+    "Couldn't search. Check your connection, or enter pages by hand."
+
+  // A fetch the test answers by hand, one call at a time.
+  function fakeFetch() {
+    const calls = []
+    const fetch = vi.fn(
+      () =>
+        new Promise((resolve, reject) => {
+          calls.push({ resolve, reject })
+        }),
+    )
+    return { fetch, calls }
+  }
+  const ok = docs => ({ ok: true, json: async () => ({ docs }) })
+
+  function boot() {
+    const store = {}
+    const els = {}
+    const element = () => {
+      const listeners = {}
+      return {
+        value: "",
+        min: "",
+        disabled: false,
+        textContent: "",
+        html: "",
+        classList: { toggle() {} },
+        setAttribute() {},
+        addEventListener: (type, fn) => {
+          listeners[type] = fn
+        },
+        listeners,
+        querySelectorAll: () => [],
+        set innerHTML(v) {
+          this.html = v
+        },
+        get innerHTML() {
+          return this.html
+        },
+      }
+    }
+    const docListeners = {}
+    const document = {
+      visibilityState: "visible",
+      getElementById: id => (els[id] ??= element()),
+      createElement: () => {
+        const div = { textContent: "" }
+        Object.defineProperty(div, "innerHTML", { get: () => div.textContent })
+        return div
+      },
+      addEventListener: (type, fn) => {
+        docListeners[type] = fn
+      },
+      dispatchEvent: vi.fn(),
+    }
+    const localStorage = {
+      getItem: k => (k in store ? store[k] : null),
+      setItem: (k, v) => {
+        store[k] = String(v)
+      },
+    }
+    const window = { addEventListener() {} }
+    const { fetch, calls } = fakeFetch()
+    const timers = []
+    const setTimeout = vi.fn((fn, ms) => timers.push({ fn, ms, live: true }))
+    const clearTimeout = vi.fn(handle => {
+      if (handle) timers[handle - 1].live = false
+    })
+    new Function(
+      "document",
+      "localStorage",
+      "window",
+      "fetch",
+      "setTimeout",
+      "clearTimeout",
+      "CustomEvent",
+      calcScript,
+    )(document, localStorage, window, fetch, setTimeout, clearTimeout, class {})
+    const title = els["book-title"]
+    const button = els["lookup-btn"]
+    const dropdown = els["dropdown"]
+    return {
+      title,
+      button,
+      dropdown,
+      calls,
+      timers,
+      search: q => {
+        title.value = q
+        return button.listeners.click()
+      },
+      outsideTap: () =>
+        docListeners.mousedown({ target: { closest: () => null } }),
+      fireTimer: i => {
+        if (timers[i].live) timers[i].fn()
+      },
+    }
+  }
+
+  it("shows the results of a search", async () => {
+    const page = boot()
+    const done = page.search("dune")
+    expect(page.button.disabled).toBe(true)
+    expect(page.dropdown.innerHTML).toContain("Searching")
+    page.calls[0].resolve(ok([{ title: "Dune" }]))
+    await done
+    expect(page.dropdown.innerHTML).toContain("Dune")
+    expect(page.button.disabled).toBe(false)
+    expect(page.button.textContent).toBe("Look up")
+  })
+
+  it("the old No results timer does not clear a newer result", async () => {
+    const page = boot()
+    let done = page.search("zzzz")
+    page.calls[0].resolve(ok([]))
+    await done
+    expect(page.dropdown.innerHTML).toContain("No results")
+    expect(page.timers).toHaveLength(1)
+    expect(page.timers[0].ms).toBe(2000)
+
+    done = page.search("dune")
+    page.calls[1].resolve(ok([{ title: "Dune" }]))
+    await done
+    page.fireTimer(0) // a real timer would have been cleared when search 2 began
+    expect(page.dropdown.innerHTML).toContain("Dune")
+  })
+
+  it("an empty docs list still says No results, then clears after 2 s", async () => {
+    const page = boot()
+    const done = page.search("zzzz")
+    page.calls[0].resolve(ok([]))
+    await done
+    expect(page.dropdown.innerHTML).toContain("No results")
+    expect(page.button.disabled).toBe(false)
+    page.fireTimer(0)
+    expect(page.dropdown.innerHTML).toBe("")
+  })
+
+  it("drops a late answer after an outside tap", async () => {
+    const page = boot()
+    const done = page.search("dune")
+    page.outsideTap()
+    expect(page.dropdown.innerHTML).toBe("")
+    page.calls[0].resolve(ok([{ title: "Dune" }]))
+    await done
+    expect(page.dropdown.innerHTML).toBe("")
+    expect(page.button.disabled).toBe(false)
+    expect(page.button.textContent).toBe("Look up")
+  })
+
+  it("a search made after an outside tap shows again", async () => {
+    const page = boot()
+    const first = page.search("dune")
+    page.outsideTap()
+    const second = page.search("dune")
+    page.calls[0].resolve(ok([{ title: "Old" }]))
+    page.calls[1].resolve(ok([{ title: "New" }]))
+    await Promise.all([first, second])
+    expect(page.dropdown.innerHTML).toContain("New")
+    expect(page.dropdown.innerHTML).not.toContain("Old")
+  })
+
+  it("drops a late answer after the title was edited", async () => {
+    const page = boot()
+    const done = page.search("dune")
+    page.title.value = "dun"
+    page.calls[0].resolve(ok([{ title: "Dune" }]))
+    await done
+    expect(page.dropdown.innerHTML).toBe("")
+    expect(page.button.disabled).toBe(false)
+    expect(page.button.textContent).toBe("Look up")
+  })
+
+  it("an older answer neither shows nor frees the button while a newer search runs", async () => {
+    const page = boot()
+    const first = page.search("dune")
+    const second = page.search("dune messiah")
+    page.calls[0].resolve(ok([{ title: "Old" }]))
+    await first
+    expect(page.dropdown.innerHTML).toContain("Searching")
+    expect(page.button.disabled).toBe(true)
+    expect(page.button.textContent).not.toBe("Look up")
+    page.calls[1].resolve(ok([{ title: "New" }]))
+    await second
+    expect(page.dropdown.innerHTML).toContain("New")
+    expect(page.button.disabled).toBe(false)
+    expect(page.button.textContent).toBe("Look up")
+  })
+
+  it("says so when the request fails", async () => {
+    const page = boot()
+    const done = page.search("dune")
+    page.calls[0].reject(new TypeError("Failed to fetch"))
+    await done
+    expect(page.dropdown.innerHTML).toContain(FAILED)
+    expect(page.dropdown.innerHTML).not.toContain("No results")
+    expect(page.button.disabled).toBe(false)
+    expect(page.timers).toHaveLength(1)
+    expect(page.timers[0].ms).toBe(2000)
+    page.fireTimer(0)
+    expect(page.dropdown.innerHTML).toBe("")
+  })
+
+  it("says so for a 500", async () => {
+    const page = boot()
+    const done = page.search("dune")
+    page.calls[0].resolve({ ok: false, status: 500, json: async () => ({}) })
+    await done
+    expect(page.dropdown.innerHTML).toContain(FAILED)
+    expect(page.button.disabled).toBe(false)
+  })
+
+  it("says so when the body is not JSON", async () => {
+    const page = boot()
+    const done = page.search("dune")
+    page.calls[0].resolve({
+      ok: true,
+      json: async () => {
+        throw new SyntaxError("Unexpected token <")
+      },
+    })
+    await done
+    expect(page.dropdown.innerHTML).toContain(FAILED)
+  })
+
+  it("a failure timer from an old search does not clear a newer result", async () => {
+    const page = boot()
+    let done = page.search("dune")
+    page.calls[0].reject(new TypeError("Failed to fetch"))
+    await done
+    done = page.search("dune")
+    page.calls[1].resolve(ok([{ title: "Dune" }]))
+    await done
+    page.fireTimer(0)
+    expect(page.dropdown.innerHTML).toContain("Dune")
   })
 })
