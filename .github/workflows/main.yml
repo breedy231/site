@@ -27,6 +27,10 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Does nothing until spec 82 adds the script. After the build, which writes .astro/types.d.ts.
+      - name: Type-check
+        run: npm run typecheck --if-present
+
       - name: Test
         run: npm test
 
