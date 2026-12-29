@@ -882,14 +882,17 @@ describe("marks during the first load", () => {
       expect(server.posts).toHaveLength(0)
     })
 
+    // Changed by Specs/72: the page showing again after a failed first load now
+    // tries the load again (nothing else does: no timer retries it).
     it("does not retry on its own when no changes are remembered", async () => {
       const server = fakeServer({ record: SERVER(), getFails: true })
       const { sync } = make({ server })
       sync.start()
       await tick(60000)
+      expect(server.gets).toBe(1) // no timer retried it
       sync.pageVisible()
       await tick(60000)
-      expect(server.gets).toBe(1)
+      expect(server.gets).toBe(2)
       expect(server.posts).toHaveLength(0)
     })
 
@@ -1979,5 +1982,221 @@ describe("leaving the password screen and coming back, before start()", () => {
     sync.resume()
     await tick(1000)
     expect(server.posts).toHaveLength(1)
+  })
+})
+
+// The page showing again, or the signal coming back (spec 72).
+describe("refreshing when the page shows again", () => {
+  const REC = () => ({ checked: { x: 1 }, start: "2026-11-02" })
+  const NEWER = () => ({ checked: { x: 1, z: 1 }, start: "2026-11-02" })
+
+  async function loaded(opts = {}) {
+    const server = fakeServer({ record: REC(), ...opts })
+    const made = make({ server })
+    made.sync.start()
+    await tick(1010)
+    expect(made.sync.getState().checked).toEqual({ x: 1 })
+    return { server, ...made }
+  }
+
+  it("after 31 s it GETs and shows a newer server record, with no POST", async () => {
+    const { server, sync, states, storage } = await loaded()
+    server.record = NEWER()
+    await tick(31000)
+    sync.pageVisible()
+    await tick(10)
+    expect(server.gets).toBe(2)
+    expect(server.posts).toHaveLength(0)
+    expect(sync.getState()).toEqual(NEWER())
+    expect(states.at(-1)).toEqual(NEWER())
+    expect(JSON.parse(storage.data[KEY])).toEqual(NEWER())
+  })
+
+  it("within 30 s with nothing unsent it makes no request", async () => {
+    const { server, sync } = await loaded()
+    server.record = NEWER()
+    // the good GET answered at 0 ms; loaded() has run 1010 ms
+    await tick(28000)
+    sync.pageVisible() // 29.01 s
+    await tick(990)
+    sync.pageVisible() // exactly 30 s is not more than 30 s
+    await tick(0)
+    expect(server.gets).toBe(1)
+    expect(sync.getState().checked).toEqual({ x: 1 })
+    await tick(1)
+    sync.pageVisible() // 30.001 s
+    await tick(10)
+    expect(server.gets).toBe(2)
+    expect(sync.getState().checked).toEqual({ x: 1, z: 1 })
+  })
+
+  it("a refresh counts from the last good GET, so a second one right after makes no request", async () => {
+    const { server, sync } = await loaded()
+    await tick(31000)
+    sync.pageVisible()
+    await tick(10)
+    sync.pageVisible()
+    await tick(10)
+    expect(server.gets).toBe(2)
+  })
+
+  it("after a failed first load it loads, and shows the record", async () => {
+    const server = fakeServer({ record: REC(), getFails: true })
+    const { sync, states } = make({ server })
+    sync.start()
+    await tick(10)
+    expect(states).toHaveLength(1)
+    server.getFails = false
+    sync.pageVisible()
+    await tick(10)
+    expect(server.gets).toBe(2)
+    expect(sync.getState()).toEqual(REC())
+    expect(server.posts).toHaveLength(0)
+  })
+
+  it("a failed refresh keeps the screen and the phone copy, and nothing retries it", async () => {
+    const { server, sync, states, storage } = await loaded()
+    const shown = states.length
+    const phone = storage.data[KEY]
+    await tick(31000)
+    server.getFails = true
+    sync.pageVisible()
+    await tick(120000)
+    expect(server.gets).toBe(2)
+    expect(server.posts).toHaveLength(0)
+    expect(states).toHaveLength(shown)
+    expect(sync.getState()).toEqual(REC())
+    expect(storage.data[KEY]).toBe(phone)
+  })
+
+  it("a refresh with something unsent sends it, even inside 30 s", async () => {
+    const { server, sync } = await loaded()
+    server.postFails = true
+    sync.setMark("a", true)
+    await tick(600)
+    expect(server.posts).toHaveLength(1)
+    server.postFails = false
+    sync.pageVisible()
+    await tick(100)
+    expect(server.record.checked).toEqual({ x: 1, a: 1 })
+  })
+
+  it("a mark made while the refresh GET is in flight stays on screen and is posted", async () => {
+    const { server, sync } = await loaded({ getDelay: 1000 })
+    server.record = NEWER()
+    await tick(31000)
+    sync.pageVisible()
+    await tick(300)
+    sync.setMark("m", true)
+    expect(sync.getState().checked).toEqual({ x: 1, m: 1 })
+    await tick(700) // the GET answers
+    expect(sync.getState().checked).toEqual({ x: 1, z: 1, m: 1 })
+    await tick(10)
+    expect(server.posts).toHaveLength(1)
+    expect(server.posts[0].checked).toEqual({ x: 1, z: 1, m: 1 })
+    expect(server.record.checked).toEqual({ x: 1, z: 1, m: 1 })
+  })
+
+  it("an un-mark made while the refresh GET is in flight wins over the server's mark and is posted", async () => {
+    const { server, sync } = await loaded({ getDelay: 1000 })
+    await tick(31000)
+    sync.pageVisible()
+    await tick(300)
+    sync.setMark("x", false)
+    expect(sync.getState().checked).toEqual({})
+    await tick(710)
+    expect(sync.getState().checked).toEqual({})
+    await tick(10)
+    expect(server.posts).toHaveLength(1)
+    expect(server.record.checked).toEqual({})
+  })
+
+  it("two calls together (online and visible on wake) make one GET", async () => {
+    const { server, sync } = await loaded({ getDelay: 1000 })
+    await tick(31000)
+    sync.pageVisible()
+    sync.pageVisible()
+    await tick(1100)
+    sync.pageVisible() // the good GET just answered: not stale
+    await tick(1100)
+    expect(server.gets).toBe(2)
+  })
+
+  it("a mark made while the refresh GET runs, which then fails, is retried like any unsent mark", async () => {
+    const { server, sync } = await loaded({ getDelay: 1000 })
+    await tick(31000)
+    server.getFails = true
+    sync.pageVisible()
+    await tick(300)
+    sync.setMark("m", true)
+    await tick(700) // the GET fails
+    server.getFails = false
+    await tick(5000)
+    await tick(1100)
+    expect(server.record.checked).toEqual({ x: 1, m: 1 })
+  })
+
+  it("a refresh that answers 401 asks for the login, and resume() shows the newer record", async () => {
+    const { server, sync, loginNeeded, states } = await loaded()
+    server.record = NEWER()
+    await tick(31000)
+    server.status = 401
+    sync.pageVisible()
+    await tick(10)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    expect(sync.getState()).toEqual(REC())
+    server.status = null
+    sync.pageVisible() // waiting for the login: no request
+    await tick(60000)
+    expect(server.gets).toBe(2) // nothing while waiting
+    sync.resume()
+    await tick(10)
+    expect(server.gets).toBe(3)
+    expect(sync.getState()).toEqual(NEWER())
+    expect(states.at(-1)).toEqual(NEWER())
+    expect(server.posts).toHaveLength(0)
+  })
+
+  it("once a good GET has cleared the 401, resume() sends nothing", async () => {
+    const { server, sync } = await loaded()
+    await tick(31000)
+    server.status = 401
+    sync.pageVisible()
+    await tick(10)
+    server.status = null
+    sync.resume()
+    await tick(10)
+    expect(server.gets).toBe(3)
+    sync.resume()
+    await tick(10)
+    expect(server.gets).toBe(3)
+    expect(server.posts).toHaveLength(0)
+  })
+
+  it("makes no request before start()", async () => {
+    const server = fakeServer({ record: REC() })
+    const { sync } = make({ server })
+    await tick(60000)
+    sync.pageVisible()
+    await tick(10)
+    expect(server.fetchFn).not.toHaveBeenCalled()
+  })
+
+  it("a clock set back counts as stale instead of blocking refreshes", async () => {
+    const { server, sync } = await loaded()
+    server.record = NEWER()
+    vi.setSystemTime(Date.now() - 3600000)
+    sync.pageVisible()
+    await tick(10)
+    expect(server.gets).toBe(2)
+    expect(sync.getState()).toEqual(NEWER())
+  })
+
+  // The listener is outside the tested block, so this only checks that the page
+  // wires "online" to pageVisible(); what pageVisible() does is tested above.
+  it("the page listens for the signal coming back", () => {
+    expect(html).toMatch(
+      /window\.addEventListener\("online",\s*function\(\)\{\s*sync\.pageVisible\(\)/,
+    )
   })
 })

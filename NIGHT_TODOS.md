@@ -22,3 +22,5 @@
 - src/components/CardGames.jsx (Scorekeeper): score numbers and "is winning" banner are not in an aria-live region (designer, spec 66).
 - src/components/games/GameTracker.jsx (errorBanner `onClick={dismissError}`): tapping the error banner still hides it while ticks stay unsaved and retrying (spec 68 fixed the status text, not the banner; the status line now keeps saying "not saved"/"not loaded").
 - src/components/games/GameTracker.jsx:394 plain-layout header: "12/40 · not loaded" could wrap at 320px (shrink-0 column, no `whitespace-nowrap`); check "not saved"/"not loaded" at 390px and 320px, light and dark, in the morning (designer, spec 68; night agent could not look).
+- public/lang/index.html:1125 applyState() sets startEl.value on every refresh, so an open date picker can snap back to the server date (spec 72 review nit)
+- public/lang/index.html pageVisible(): an online event that arrives while a send is running is dropped; if that send then fails with no new mark, unsent marks wait for the next tap or tab switch (spec 72 code-expert; needs a remembered 'again' flag, not in the spec)
