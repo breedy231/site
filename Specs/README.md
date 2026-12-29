@@ -101,6 +101,10 @@ The new playlist stays on screen, the number is today's, and the lookup shows th
 
 Steam ticks refresh on return; Trakt sign-in errors carry no reply text.
 
+### Type check (82)
+
+Turns on the type checker for the plain JavaScript. No order needed.
+
 Checked and not bugs (do not re-propose): the `/cards` "Quick" filter (`tags.length` is a field, not a count), and
 a Spanish phone copy without `checked` (`applyList` repairs it at start).
 
