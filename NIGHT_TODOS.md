@@ -10,7 +10,6 @@
 - src/components/games/progressSync.js (runLoad): `.catch` also catches a throw from `onState`/`onStatus` and would count it as a failed load (same shape as before spec 52)
 - src/components/games/progressSync.js (verifyKey): a key typed while the first load is failing is not tested when the load recovers; a wrong key shows up on the first tap (401)
 - src/components/headsup/ImportDeckPrompt.jsx: an import error shows only as a toast; add an inline error inside the prompt (the dark toast bg-gray-900 blends into the bg-gray-900/70 scrim in light mode) (designer review of spec 58).
-- netlify/functions/trakt-token.js:123-127 a failed code exchange logs Trakt's `data.error` and throws `data.error_description` into the 500 answer the page shows (spec 60 left this file out; could use `oauthErrorCode`-style filtering).
 - netlify/functions/history.js:98 logs the whole body of a failed history fetch (not a token reply; check against the spec 41 rule).
 - src/components/headsup/HeadsUpGame.jsx (visibilitychange listener from spec 63): consider also calling `pauseIfHidden` on `pagehide` as a backup for browsers that freeze the page without a visibilitychange; not verified on a device.
 - src/components/CardGames.jsx (recordWin): when the win's save fails the board still shows the win with no notice; consider a "not saved, score kept" line (designer, spec 66).
@@ -27,3 +26,4 @@
 - src/components/headsup/sounds.js:73 a fetch that never answers keeps loadPromise pending forever, so no later Start retries; needs a per-fetch timeout (reviewers flagged, outside spec 74)
 - public/pages-per-day/index.html:428 Open Library lookup fetch has no timeout; a hung request leaves "Searching…" and a disabled Look up button (consider AbortSignal.timeout so it lands on the failure text). Also: check the new failure line at 390px, light and dark.
 - src/components/games/steamSync.js:35 no timeout on the Steam fetch: a reply that never comes keeps inFlight true, so later tab returns never refetch (progressSync.js uses 15 s)
+- netlify/functions/trakt-token.js:~172 the outer catch still answers `error.message` (e.g. a fetch/network error text); check it against the spec 41 rule (human-advocate, spec 81).

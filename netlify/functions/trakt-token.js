@@ -2,6 +2,7 @@
 // Trakt OAuth code exchange. Replaces the site's stored Trakt tokens, so it is
 // key-gated: the X-Tracker-Key header must match the TRACKER_KEY env var.
 
+import { oauthErrorCode } from "./lib/oauth-error.js"
 import { isAuthedForWrite } from "./lib/tracker-key.js"
 import { saveTokens } from "./lib/trakt-tokens.js"
 
@@ -98,9 +99,10 @@ export default async function handler(req) {
 
     // Trakt (or Cloudflare in front of it) can answer with an HTML page. That
     // is not a verdict on the code, so the same code can be sent again.
+    const replyText = await response.text()
     let data = null
     try {
-      data = JSON.parse(await response.text())
+      data = JSON.parse(replyText)
     } catch {
       data = null
     }
@@ -120,11 +122,19 @@ export default async function handler(req) {
     }
 
     if (!response.ok) {
-      console.error("Trakt API error:", response.status, data.error)
-      throw new Error(
-        data.error_description ||
-          data.error ||
-          `HTTP ${response.status}: Failed to exchange token`,
+      // Only the standard OAuth error code is kept (spec 41 rule): never
+      // Trakt's description or any other text from its reply.
+      const errorCode = oauthErrorCode(replyText)
+      console.error(
+        "trakt-token: Trakt refused the exchange, status",
+        response.status,
+        errorCode ?? "(no code)",
+      )
+      return json(
+        {
+          error: `Failed to exchange token (${response.status})${errorCode ? `: ${errorCode}` : ""}`,
+        },
+        500,
       )
     }
 

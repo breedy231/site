@@ -178,6 +178,70 @@ describe("trakt-token write auth", () => {
     expect(saveTokens).not.toHaveBeenCalled()
   })
 
+  it("answers a failed exchange with the status and the error code only", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: "invalid_grant",
+          error_description: "The provided authorization grant is invalid.",
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } },
+      ),
+    )
+    const res = await handler(post({ key: KEY }))
+    const text = await res.text()
+    expect(res.status).toBe(500)
+    expect(JSON.parse(text)).toEqual({
+      error: "Failed to exchange token (401): invalid_grant",
+    })
+    expect(text).not.toContain("provided authorization grant")
+    expect(saveTokens).not.toHaveBeenCalled()
+    const logged = errorSpy.mock.calls.flat().join("\n")
+    expect(logged).toContain("401")
+    expect(logged).toContain("invalid_grant")
+    expect(logged).not.toContain("provided authorization grant")
+  })
+
+  it("leaves out an error that is a sentence, from the answer and the log", async () => {
+    const sentence = "Your account is locked, call 555-0100"
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: sentence, error_description: "more words" }),
+        { status: 403, headers: { "Content-Type": "application/json" } },
+      ),
+    )
+    const res = await handler(post({ key: KEY }))
+    const text = await res.text()
+    expect(res.status).toBe(500)
+    expect(JSON.parse(text)).toEqual({
+      error: "Failed to exchange token (403)",
+    })
+    expect(text).not.toContain("locked")
+    expect(text).not.toContain("more words")
+    const logged = errorSpy.mock.calls
+      .flat()
+      .map(v => (typeof v === "string" ? v : JSON.stringify(v)))
+      .join("\n")
+    expect(logged).toContain("403")
+    expect(logged).not.toContain("locked")
+    expect(logged).not.toContain("555-0100")
+    expect(logged).not.toContain("more words")
+  })
+
+  it("gives the status alone when a failed reply has no error field", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("{}", {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      }),
+    )
+    const res = await handler(post({ key: KEY }))
+    expect(res.status).toBe(500)
+    expect(await res.json()).toEqual({
+      error: "Failed to exchange token (429)",
+    })
+  })
+
   it("returns 400 for a missing code when authorised, without calling Trakt", async () => {
     const res = await handler(post({ key: KEY, body: {} }))
     expect(res.status).toBe(400)
