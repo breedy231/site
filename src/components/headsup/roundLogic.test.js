@@ -4,6 +4,7 @@ import {
   initialState,
   reducer,
   roundScore,
+  seenWords,
   shouldPauseForHidden,
 } from "./roundLogic"
 
@@ -243,6 +244,35 @@ describe("roundScore", () => {
       correct,
     }))
     expect(roundScore(results)).toBe(-3)
+  })
+})
+
+describe("seenWords", () => {
+  it("is every result word, then the word on the card", () => {
+    const results = [
+      { word: "a", correct: true },
+      { word: "b", correct: false },
+    ]
+    expect(seenWords({ results, currentWord: "c" })).toEqual(["a", "b", "c"])
+  })
+
+  it("leaves out an empty current word", () => {
+    const results = [{ word: "a", correct: true }]
+    expect(seenWords({ results, currentWord: "" })).toEqual(["a"])
+  })
+
+  it("is just the current word when nothing was marked", () => {
+    expect(seenWords({ results: [], currentWord: "a" })).toEqual(["a"])
+  })
+
+  it("is empty with no results and no current word", () => {
+    expect(seenWords({ results: [], currentWord: "" })).toEqual([])
+  })
+
+  it("does not change the results it is given", () => {
+    const results = [{ word: "a", correct: true }]
+    seenWords({ results, currentWord: "b" })
+    expect(results).toEqual([{ word: "a", correct: true }])
   })
 })
 

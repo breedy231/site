@@ -12,6 +12,7 @@ import {
   initialState,
   reducer,
   roundScore,
+  seenWords,
   shouldPauseForHidden,
 } from "./roundLogic"
 import CategoryPicker from "./CategoryPicker"
@@ -140,6 +141,12 @@ const HeadsUpGame = () => {
 
   const quitRound = useCallback(() => {
     timerRef.current.stop()
+    // A quit "Now Trending" round still showed words: count them as seen.
+    // No best score is saved on a quit.
+    const current = stateRef.current
+    if (current.deck?.id === "trending" && current.phase === "playing") {
+      recordSeenWords(seenWords(current))
+    }
     dispatch({ type: "BACK" })
   }, [])
 
@@ -237,9 +244,12 @@ const HeadsUpGame = () => {
     // "Now Trending" words the player has already seen get excluded next
     // time, so repeat plays surface fresher words.
     if (finishedDeck.id === "trending") {
-      const seenWords = finishedResults.map(r => r.word)
-      if (finishedCurrentWord) seenWords.push(finishedCurrentWord)
-      recordSeenWords(seenWords)
+      recordSeenWords(
+        seenWords({
+          results: finishedResults,
+          currentWord: finishedCurrentWord,
+        }),
+      )
     }
 
     const score = roundScore(finishedResults)

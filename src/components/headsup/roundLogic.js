@@ -105,6 +105,16 @@ export function roundScore(results) {
   return correct - (results.length - correct)
 }
 
+// Every word the player was shown: each marked card, plus the card still on
+// screen (empty once the last card is marked). Used for "Now Trending" so
+// words already seen are not dealt again, whether the round finished or was
+// quit.
+export function seenWords({ results, currentWord }) {
+  const words = results.map(r => r.word)
+  if (currentWord) words.push(currentWord)
+  return words
+}
+
 // Compare a finished round's score with the stored best for the deck
 // (`previous` is null when there is none).
 export function bestUpdate(previous, score) {
