@@ -334,6 +334,22 @@
     const to = Date.UTC(y, m - 1, d);
     return Math.round((to - from) / 86400000);
   }
+
+  // Pages read, always within 0..total. Pages mode takes whole pages (blank or
+  // text is 0); percent mode takes a decimal percent, 0..100. The text in the
+  // box stays as typed.
+  function pagesDone(mode, raw, total){
+    let read;
+    if(mode === 'pct'){
+      let pct = parseFloat(raw);
+      if(!isFinite(pct) || pct < 0) pct = 0;
+      if(pct > 100) pct = 100;
+      read = Math.round(total * (pct/100));
+    } else {
+      read = parseInt(raw)||0;
+    }
+    return Math.min(Math.max(read, 0), total);
+  }
   // ppd:end
 
   deadlineInput.min = ymdLocal(new Date());
@@ -475,6 +491,18 @@
   // Run calc on load if we restored saved data
   calc();
 
+  // A tab or home-screen app left open overnight: when it is shown again,
+  // move the earliest allowed deadline and redo the sum for today. Nothing is
+  // saved and no ppd:book event goes out.
+  function refreshForToday(){
+    deadlineInput.min = ymdLocal(new Date());
+    calc();
+  }
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState === 'visible') refreshForToday();
+  });
+  window.addEventListener('pageshow', refreshForToday);
+
   // Save on title changes too
   // A typed title no longer matches the looked-up author.
   titleInput.addEventListener('input', ()=>{ author = ''; saveState(); });
@@ -488,16 +516,7 @@
     const totalPages = parseInt(totalPagesInput.value)||0;
     if(!totalPages || !deadlineInput.value){ resultSlot.innerHTML=''; return; }
 
-    let read;
-    if(mode === 'pct'){
-      let pct = parseFloat(pagesReadInput.value);
-      if(!isFinite(pct) || pct < 0) pct = 0;
-      if(pct > 100) pct = 100;
-      read = Math.round(totalPages * (pct/100));
-    } else {
-      read = parseInt(pagesReadInput.value)||0;
-    }
-    if(read > totalPages) read = totalPages;
+    const read = pagesDone(mode, pagesReadInput.value, totalPages);
     const remaining = totalPages - read;
 
     if(remaining <= 0){
