@@ -56,6 +56,18 @@ function boot(startTitle) {
     },
   }
 
+  const docListeners = {}
+  const timers = new Map()
+  let nextTimer = 1
+  const setTimeoutFake = fn => {
+    const id = nextTimer++
+    timers.set(id, fn)
+    return id
+  }
+  const clearTimeoutFake = id => {
+    timers.delete(id)
+  }
+
   let listeners = {}
   let innerHTML = ""
   const slot = {
@@ -87,7 +99,9 @@ function boot(startTitle) {
       }
       return el
     },
-    addEventListener() {},
+    addEventListener(type, fn) {
+      docListeners[type] = fn
+    },
   }
 
   const calls = []
@@ -110,8 +124,8 @@ function boot(startTitle) {
     localStorage,
     { search: "" },
     fetch,
-    () => 0,
-    () => {},
+    setTimeoutFake,
+    clearTimeoutFake,
   )
 
   return {
@@ -121,6 +135,14 @@ function boot(startTitle) {
       store["ppd-book"] = JSON.stringify({ title })
     },
     clickBuild: () => listeners["st-build:click"](),
+    // The calculator tells the page the book changed; the page waits 600 ms.
+    fireBookEvent: () => docListeners["ppd:book"](),
+    pendingTimers: () => timers.size,
+    runTimers: () => {
+      const fns = [...timers.values()]
+      timers.clear()
+      fns.forEach(fn => fn())
+    },
   }
 }
 
@@ -199,5 +221,152 @@ describe("reading soundtrack: playlist belongs to the book in the title field", 
     await flush()
     expect(page.html()).toContain("playlist/A")
     expect(page.calls).toHaveLength(3)
+  })
+})
+
+describe("reading soundtrack: an old status answer must not erase a new playlist", () => {
+  const picked = { picks: [{ artist: "X", album: "Y" }] }
+
+  it("keeps the playlist when the first status answer comes after a build", async () => {
+    const page = boot("Book A")
+    page.clickBuild()
+    await flush()
+    page.calls[1].resolve(jsonResponse(picked))
+    await flush()
+    page.calls[2].resolve(jsonResponse(playlist("A")))
+    await flush()
+    expect(page.html()).toContain("playlist/A")
+
+    page.calls[0].resolve(
+      jsonResponse({ result: null, spotifyConnected: true }),
+    )
+    await flush()
+    expect(page.html()).toContain("playlist/A")
+    expect(page.html()).toContain("Rebuild")
+  })
+
+  it("a build cancels the pending book timer", async () => {
+    const page = boot("Book A")
+    page.calls[0].resolve(
+      jsonResponse({ result: playlist("A"), spotifyConnected: true }),
+    )
+    await flush()
+    page.setBook("Book B")
+    page.fireBookEvent()
+    expect(page.pendingTimers()).toBe(1)
+    page.clickBuild()
+    await flush()
+    expect(page.pendingTimers()).toBe(0)
+    page.calls[1].resolve(jsonResponse(picked))
+    await flush()
+    page.calls[2].resolve(jsonResponse(playlist("B")))
+    await flush()
+    page.runTimers()
+    await flush()
+    expect(page.html()).toContain("playlist/B")
+    expect(page.calls).toHaveLength(3)
+  })
+
+  it("rebuilding for book B within 600 ms does not show A's playlist", async () => {
+    const page = boot("Book A")
+    page.calls[0].resolve(
+      jsonResponse({ result: playlist("A"), spotifyConnected: true }),
+    )
+    await flush()
+    expect(page.html()).toContain("playlist/A")
+
+    page.setBook("Book B")
+    page.fireBookEvent()
+    page.clickBuild()
+    await flush()
+    expect(page.html()).toContain("Picking albums")
+    expect(page.html()).not.toContain("playlist/A")
+
+    page.calls[1].resolve(jsonResponse(picked))
+    await flush()
+    expect(page.html()).toContain("Building playlist")
+    expect(page.html()).not.toContain("playlist/A")
+
+    page.calls[2].resolve(jsonResponse(playlist("B")))
+    await flush()
+    expect(page.html()).toContain("playlist/B")
+  })
+
+  it("after a failed build the cached playlist and the error show", async () => {
+    const page = boot("Book A")
+    page.clickBuild()
+    await flush()
+    // The first status answer was dropped (a build started); the build fails.
+    page.calls[0].resolve(
+      jsonResponse({ result: playlist("A"), spotifyConnected: true }),
+    )
+    await flush()
+    page.calls[1].resolve(jsonResponse({ error: "picks_failed" }, 502))
+    await flush()
+
+    expect(page.calls).toHaveLength(3)
+    expect(page.calls[2].url).toContain("title=Book+A")
+    expect(page.calls[2].opts).toBeUndefined()
+    page.calls[2].resolve(
+      jsonResponse({ result: playlist("A"), spotifyConnected: true }),
+    )
+    await flush()
+    expect(page.html()).toContain("playlist/A")
+    expect(page.html()).toContain("picks_failed")
+    expect(page.html()).toContain("Rebuild")
+  })
+
+  it("does not ask for status again after a rejected key or Spotify not connected", async () => {
+    const page = boot("Book A")
+    page.calls[0].resolve(
+      jsonResponse({ result: null, spotifyConnected: true }),
+    )
+    await flush()
+    page.clickBuild()
+    await flush()
+    page.calls[1].resolve(jsonResponse({ error: "spotify_not_connected" }, 400))
+    await flush()
+    expect(page.calls).toHaveLength(2)
+    expect(page.html()).toContain("Connect Spotify first.")
+
+    const page2 = boot("Book A")
+    page2.calls[0].resolve(
+      jsonResponse({ result: null, spotifyConnected: true }),
+    )
+    await flush()
+    page2.clickBuild()
+    await flush()
+    page2.calls[1].resolve(jsonResponse({ error: "bad key" }, 401))
+    await flush()
+    expect(page2.calls).toHaveLength(2)
+    expect(page2.html()).toContain("Key rejected")
+    expect(page2.html()).not.toContain("st-build")
+  })
+
+  it("a build that starts while the refetch is out wins over the refetch answer", async () => {
+    const page = boot("Book A")
+    page.calls[0].resolve(
+      jsonResponse({ result: null, spotifyConnected: true }),
+    )
+    await flush()
+    page.clickBuild()
+    await flush()
+    page.calls[1].resolve(jsonResponse({ error: "picks_failed" }, 502))
+    await flush()
+    expect(page.calls).toHaveLength(3) // the refetch, still unanswered
+
+    page.clickBuild()
+    await flush()
+    page.calls[3].resolve(jsonResponse(picked))
+    await flush()
+    page.calls[4].resolve(jsonResponse(playlist("A")))
+    await flush()
+    expect(page.html()).toContain("playlist/A")
+
+    page.calls[2].resolve(
+      jsonResponse({ result: null, spotifyConnected: true }),
+    )
+    await flush()
+    expect(page.html()).toContain("playlist/A")
   })
 })

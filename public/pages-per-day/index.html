@@ -554,9 +554,12 @@
   try { key = localStorage.getItem(KEY); } catch(e){}
   let status = null;   // { result, spotifyConnected }
   let phase = 'idle';  // idle | picking | building
+  let timer = null;    // pending ppd:book debounce
   let picks = null;
   let scene = '';
   let msg = null;      // { text, err }
+  let seq = 0;         // bumped by every loadStatus and build; an older status answer is dropped
+  let statusTitle = null; // the title status.result belongs to
 
   const spotifyParam = params.get('spotify');
   if(spotifyParam === 'connected') msg = { text: 'Spotify connected.' };
@@ -601,6 +604,7 @@
   async function loadStatus(){
     if(!key) return;
     const { title } = book();
+    const mine = ++seq;
     const q = title ? '?' + new URLSearchParams({ title }) : '';
     try {
       const res = await fetch(API + 'reading-soundtrack' + q);
@@ -608,7 +612,9 @@
         const data = await res.json();
         // The book may have changed while this was in flight; that answer is for the old one.
         if(book().title !== title) return;
-        status = data; render();
+        // A later loadStatus or a build started since; this answer is older than that.
+        if(mine !== seq) return;
+        status = data; statusTitle = title; render();
       }
     } catch(e){}
   }
@@ -627,6 +633,12 @@
     const b = book();
     if(!b.title) return;
     msg = null; picks = null;
+    // This build outranks any status request in flight and the pending ppd:book timer.
+    seq++;
+    clearTimeout(timer);
+    // The timer is what clears the previous book's playlist; do it here too.
+    if(status && statusTitle !== b.title) status = { ...status, result: null };
+    let refetch = false;
     const body = { title: b.title, author: b.author || undefined, chapter: scene.trim() || undefined };
     try {
       phase = 'picking'; render();
@@ -635,6 +647,7 @@
       phase = 'building'; render();
       const result = await post('reading-soundtrack?step=build', { ...body, ...picked });
       status = { result, spotifyConnected: true };
+      statusTitle = b.title;
       picks = null;
     } catch(err){
       if(lostKey(err)) { phase = 'idle'; return; }
@@ -643,6 +656,8 @@
         msg = { text: 'Connect Spotify first.', err: true };
       } else {
         msg = { text: err.message, err: true };
+        // A status answer dropped above may have hidden an earlier playlist; ask again.
+        refetch = true;
       }
     }
     phase = 'idle';
@@ -656,6 +671,7 @@
       return;
     }
     render();
+    if(refetch) loadStatus();
   }
 
   function render(forceUnlock){
@@ -722,7 +738,6 @@
   }
 
   // Re-check the cached playlist when the book changes (debounced).
-  let timer = null;
   document.addEventListener('ppd:book', ()=>{
     if(phase !== 'idle') return;
     clearTimeout(timer);
