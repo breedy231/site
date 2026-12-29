@@ -51,8 +51,24 @@ export function reducer(state, action) {
       }
     }
     case "PAUSE":
-      return state.phase === "playing" && !state.paused
-        ? { ...state, paused: true, pauseReason: action.reason || "user" }
+      if (state.phase !== "playing") return state
+      if (!state.paused) {
+        return { ...state, paused: true, pauseReason: action.reason || "user" }
+      }
+      // Already paused: the only change is that leaving the page turns a
+      // rotate pause into a hidden one, so turning the phone cannot resume
+      // the round while nobody is looking. A hidden pause never goes back
+      // to rotate here (see AWAIT_LANDSCAPE) and a user pause never changes.
+      return state.pauseReason === "rotate" && action.reason === "hidden"
+        ? { ...state, pauseReason: "hidden" }
+        : state
+    case "AWAIT_LANDSCAPE":
+      // Resume was tapped for a hidden pause while the phone is still
+      // upright: wait for landscape (the rotate pause) instead of resuming.
+      return state.phase === "playing" &&
+        state.paused &&
+        state.pauseReason === "hidden"
+        ? { ...state, pauseReason: "rotate" }
         : state
     case "RESUME":
       return { ...state, paused: false, pauseReason: null }
@@ -76,16 +92,27 @@ export function reducer(state, action) {
 }
 
 // Should the round pause because the page was hidden (call, locked phone,
-// another app)? Only a running round: not before it starts, not once it is
-// over, and not if it is already paused (a user or rotate pause stays as is).
-export function shouldPauseForHidden({ phase, paused }, hidden) {
-  return hidden && phase === "playing" && !paused
+// another app)? Only a playing round: not before it starts, not once it is
+// over. A running round pauses; a round paused by rotating is marked hidden so
+// rotating back cannot resume it. A user pause or a hidden pause stays as is.
+export function shouldPauseForHidden({ phase, paused, pauseReason }, hidden) {
+  return hidden && phase === "playing" && (!paused || pauseReason === "rotate")
 }
 
 // Round score: correct count minus passed count.
 export function roundScore(results) {
   const correct = results.filter(r => r.correct).length
   return correct - (results.length - correct)
+}
+
+// Every word the player was shown: each marked card, plus the card still on
+// screen (empty once the last card is marked). Used for "Now Trending" so
+// words already seen are not dealt again, whether the round finished or was
+// quit.
+export function seenWords({ results, currentWord }) {
+  const words = results.map(r => r.word)
+  if (currentWord) words.push(currentWord)
+  return words
 }
 
 // Compare a finished round's score with the stored best for the deck

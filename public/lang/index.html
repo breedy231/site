@@ -744,6 +744,14 @@
     // the phone, then POST the result if the list is not empty. One at a time.
     var running = false;
     var loaded = false;     // a GET has succeeded on this page
+    var lastGetAt = 0;      // Date.now() of the last good GET
+    var STALE_AFTER = 30000; // a page that shows again after this long takes the server copy again
+    // The last GET answered 401: after the login, resume() takes the server copy
+    // even with nothing unsent. Cleared by the next good GET.
+    var lastGetUnauthorized = false;
+    // start() has been called (the page has a login). Before that, flush() and
+    // pageVisible() do nothing: a GET would only answer 401 and set `waiting`.
+    var started = false;
     // The login cookie ran out (401): nothing is sent or fetched until resume().
     var waiting = false;
     var UNAUTHORIZED = {};  // what request() gives for a 401 on a GET
@@ -911,7 +919,7 @@
       var init = { credentials: "same-origin" };
       if(keepalive) init.keepalive = true;
       request(PROGRESS_URL, init, true).then(function(remote){
-        if(remote === UNAUTHORIZED){ running = false; loginNeeded(); }
+        if(remote === UNAUTHORIZED){ running = false; lastGetUnauthorized = true; loginNeeded(); }
         else if(isRecord(remote)){
           try{ gotRemote(remote, keepalive); }catch(e){ running = false; }
         }else failedGet(isRetry, seq);
@@ -931,6 +939,8 @@
     }
     function gotRemote(remote, keepalive){
       loaded = true;
+      lastGetAt = Date.now();
+      lastGetUnauthorized = false;
       if(clearAsked){
         clearAsked = false;
         var l = readList();
@@ -984,13 +994,15 @@
     // Page is going away: start the normal send now (it cancels the wait). Nothing
     // while a send runs or while a login is needed.
     function flush(){
-      if(waiting || running) return;
+      if(!started || waiting || running) return;
       if(hasUnsent()) runSend(false, true);
     }
 
     // Render the phone copy with the list on top, then take the server copy (it
     // replaces the phone copy; the list goes on top of it).
     function start(){
+      started = true;
+      waiting = false; // the page calls this only when it has a login
       loadLocal();
       applyList(state, readList());
       onState(state);
@@ -1000,15 +1012,20 @@
     return {
       start: start,
       flush: flush,
-      // The page became visible: send what is unsent (a failed send is tried again).
+      // The page became visible, or the signal came back: do the first load if it
+      // never worked, send what is unsent, or take the server copy again if the
+      // last good GET is over 30 s old. With nothing unsent that is a GET only.
       pageVisible: function(){
-        if(!running && !waiting && hasUnsent()) runSend(false, false);
+        if(!started || running || waiting) return;
+        var age = Date.now() - lastGetAt; // negative if the clock was set back: stale
+        if(!loaded || hasUnsent() || age > STALE_AFTER || age < 0) runSend(false, false);
       },
-      // The page has a login again: send what is unsent, or do the first load.
+      // The page has a login again: send what is unsent, do the first load, or
+      // finish a refresh that was answered with 401.
       resume: function(){
         waiting = false;
         if(running) return;
-        if(!loaded || hasUnsent()) runSend(false, false);
+        if(!loaded || hasUnsent() || lastGetUnauthorized) runSend(false, false);
       },
       getState: function(){ return state; },
       setMark: function(id, on){
@@ -1051,6 +1068,8 @@
     if(document.visibilityState === "hidden") sync.flush();
     else sync.pageVisible();
   });
+  // The signal came back: send what could not be sent, or refresh if stale.
+  window.addEventListener("online", function(){ sync.pageVisible(); });
 
   // Elements are looked up after renderPhases() runs, so .day / li[data-task] exist.
   var dayBtns = Array.prototype.slice.call(document.querySelectorAll(".day"));

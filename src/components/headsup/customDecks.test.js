@@ -5,6 +5,7 @@ import {
   deleteCustomDeck,
   importCustomDeck,
   loadCustomDecks,
+  tryDeleteCustomDeck,
   uniqueDeckTitle,
 } from "./customDecks.js"
 
@@ -208,6 +209,47 @@ describe("deleteCustomDeck", () => {
     const b = deck("custom-2", "B")
     stubReadOnlyStorage({ [KEY]: JSON.stringify([a, b]) })
     expect(deleteCustomDeck("custom-1")).toEqual([a, b])
+  })
+})
+
+describe("tryDeleteCustomDeck", () => {
+  it("removes by id, returns the rest and says it deleted", () => {
+    const a = deck("custom-1", "A")
+    const b = deck("custom-2", "B")
+    stubStorage({ [KEY]: JSON.stringify([a, b]) })
+    expect(tryDeleteCustomDeck("custom-1")).toEqual({
+      decks: [b],
+      deleted: true,
+    })
+    expect(loadCustomDecks()).toEqual([b])
+  })
+
+  it("says deleted: false and returns both decks when setItem throws", () => {
+    const a = deck("custom-1", "A")
+    const b = deck("custom-2", "B")
+    stubReadOnlyStorage({ [KEY]: JSON.stringify([a, b]) })
+    expect(tryDeleteCustomDeck("custom-1")).toEqual({
+      decks: [a, b],
+      deleted: false,
+    })
+  })
+
+  it("says deleted: true for an unknown id and changes no deck", () => {
+    const a = deck("custom-1", "A")
+    const b = deck("custom-2", "B")
+    stubStorage({ [KEY]: JSON.stringify([a, b]) })
+    expect(tryDeleteCustomDeck("custom-9")).toEqual({
+      decks: [a, b],
+      deleted: true,
+    })
+    expect(loadCustomDecks()).toEqual([a, b])
+  })
+
+  it("says deleted: true for an unknown id when nothing is stored", () => {
+    expect(tryDeleteCustomDeck("custom-9")).toEqual({
+      decks: [],
+      deleted: true,
+    })
   })
 })
 

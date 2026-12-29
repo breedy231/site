@@ -4,6 +4,7 @@ import {
   initialState,
   reducer,
   roundScore,
+  seenWords,
   shouldPauseForHidden,
 } from "./roundLogic"
 
@@ -128,9 +129,53 @@ describe("reducer", () => {
     })
   })
 
-  it("a hidden PAUSE does not override a rotate pause", () => {
+  it("a hidden PAUSE turns a rotate pause into a hidden one", () => {
     const rotated = playing({ paused: true, pauseReason: "rotate" })
-    expect(reducer(rotated, { type: "PAUSE", reason: "hidden" })).toBe(rotated)
+    expect(reducer(rotated, { type: "PAUSE", reason: "hidden" })).toEqual({
+      ...rotated,
+      pauseReason: "hidden",
+    })
+  })
+
+  it("a rotate PAUSE on a hidden pause changes nothing", () => {
+    const hidden = playing({ paused: true, pauseReason: "hidden" })
+    expect(reducer(hidden, { type: "PAUSE", reason: "rotate" })).toBe(hidden)
+  })
+
+  it("a user PAUSE or a default PAUSE never changes a paused round", () => {
+    for (const pauseReason of ["user", "rotate", "hidden"]) {
+      const paused = playing({ paused: true, pauseReason })
+      expect(reducer(paused, { type: "PAUSE" })).toBe(paused)
+      expect(reducer(paused, { type: "PAUSE", reason: "user" })).toBe(paused)
+    }
+  })
+
+  it("a hidden PAUSE leaves a user or hidden pause as it is", () => {
+    for (const pauseReason of ["user", "hidden"]) {
+      const paused = playing({ paused: true, pauseReason })
+      expect(reducer(paused, { type: "PAUSE", reason: "hidden" })).toBe(paused)
+    }
+  })
+
+  it("AWAIT_LANDSCAPE turns a hidden pause into a rotate one", () => {
+    const hidden = playing({ paused: true, pauseReason: "hidden" })
+    expect(reducer(hidden, { type: "AWAIT_LANDSCAPE" })).toEqual({
+      ...hidden,
+      pauseReason: "rotate",
+    })
+  })
+
+  it("AWAIT_LANDSCAPE does nothing otherwise", () => {
+    const states = [
+      playing(),
+      playing({ paused: true, pauseReason: "user" }),
+      playing({ paused: true, pauseReason: "rotate" }),
+      { ...initialState, phase: "ready", deck },
+      { ...initialState, phase: "finished", deck },
+    ]
+    for (const state of states) {
+      expect(reducer(state, { type: "AWAIT_LANDSCAPE" })).toBe(state)
+    }
   })
 
   it("RESUME clears paused and the reason", () => {
@@ -202,6 +247,35 @@ describe("roundScore", () => {
   })
 })
 
+describe("seenWords", () => {
+  it("is every result word, then the word on the card", () => {
+    const results = [
+      { word: "a", correct: true },
+      { word: "b", correct: false },
+    ]
+    expect(seenWords({ results, currentWord: "c" })).toEqual(["a", "b", "c"])
+  })
+
+  it("leaves out an empty current word", () => {
+    const results = [{ word: "a", correct: true }]
+    expect(seenWords({ results, currentWord: "" })).toEqual(["a"])
+  })
+
+  it("is just the current word when nothing was marked", () => {
+    expect(seenWords({ results: [], currentWord: "a" })).toEqual(["a"])
+  })
+
+  it("is empty with no results and no current word", () => {
+    expect(seenWords({ results: [], currentWord: "" })).toEqual([])
+  })
+
+  it("does not change the results it is given", () => {
+    const results = [{ word: "a", correct: true }]
+    seenWords({ results, currentWord: "b" })
+    expect(results).toEqual([{ word: "a", correct: true }])
+  })
+})
+
 describe("bestUpdate", () => {
   it("saves the first score, even a negative one, without a new-best badge", () => {
     expect(bestUpdate(null, -2)).toEqual({
@@ -242,7 +316,7 @@ describe("bestUpdate", () => {
 describe("shouldPauseForHidden", () => {
   const phases = ["category", "ready", "countdown", "playing", "finished"]
 
-  it("is true only when hidden, playing and not paused", () => {
+  it("with no pause reason, is true only when hidden, playing, not paused", () => {
     for (const phase of phases) {
       for (const paused of [false, true]) {
         for (const hidden of [false, true]) {
@@ -250,6 +324,26 @@ describe("shouldPauseForHidden", () => {
           expect(shouldPauseForHidden({ phase, paused }, hidden)).toBe(expected)
         }
       }
+    }
+  })
+
+  it("is also true for a playing round paused by rotating", () => {
+    const rotated = { phase: "playing", paused: true, pauseReason: "rotate" }
+    expect(shouldPauseForHidden(rotated, true)).toBe(true)
+    expect(shouldPauseForHidden(rotated, false)).toBe(false)
+    expect(shouldPauseForHidden({ ...rotated, phase: "countdown" }, true)).toBe(
+      false,
+    )
+  })
+
+  it("stays false for a user pause and an already hidden pause", () => {
+    for (const pauseReason of ["user", "hidden"]) {
+      expect(
+        shouldPauseForHidden(
+          { phase: "playing", paused: true, pauseReason },
+          true,
+        ),
+      ).toBe(false)
     }
   })
 })

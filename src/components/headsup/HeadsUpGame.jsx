@@ -12,6 +12,7 @@ import {
   initialState,
   reducer,
   roundScore,
+  seenWords,
   shouldPauseForHidden,
 } from "./roundLogic"
 import CategoryPicker from "./CategoryPicker"
@@ -102,6 +103,16 @@ const HeadsUpGame = () => {
     const current = stateRef.current
     if (current.phase !== "playing") return
     if (current.paused) {
+      // Paused because the page was hidden: if the phone is still upright,
+      // wait for landscape (the rotation effect resumes) rather than start
+      // the clock in portrait.
+      if (
+        current.pauseReason === "hidden" &&
+        window.matchMedia("(orientation: portrait)").matches
+      ) {
+        dispatch({ type: "AWAIT_LANDSCAPE" })
+        return
+      }
       timerRef.current.resume()
       dispatch({ type: "RESUME" })
     } else {
@@ -114,6 +125,8 @@ const HeadsUpGame = () => {
   // straight from the visibilitychange event (not via state and an effect):
   // a phone can freeze the page before an effect runs, and the timer would
   // then end the round on return. Coming back shows "Paused"; no auto-resume.
+  // A round paused by rotating is also marked hidden, so rotating back (in a
+  // pocket, on unlock) does not resume it.
   const pauseIfHidden = useCallback(() => {
     if (
       shouldPauseForHidden(
@@ -128,6 +141,12 @@ const HeadsUpGame = () => {
 
   const quitRound = useCallback(() => {
     timerRef.current.stop()
+    // A quit "Now Trending" round still showed words: count them as seen.
+    // No best score is saved on a quit.
+    const current = stateRef.current
+    if (current.deck?.id === "trending" && current.phase === "playing") {
+      recordSeenWords(seenWords(current))
+    }
     dispatch({ type: "BACK" })
   }, [])
 
@@ -225,9 +244,12 @@ const HeadsUpGame = () => {
     // "Now Trending" words the player has already seen get excluded next
     // time, so repeat plays surface fresher words.
     if (finishedDeck.id === "trending") {
-      const seenWords = finishedResults.map(r => r.word)
-      if (finishedCurrentWord) seenWords.push(finishedCurrentWord)
-      recordSeenWords(seenWords)
+      recordSeenWords(
+        seenWords({
+          results: finishedResults,
+          currentWord: finishedCurrentWord,
+        }),
+      )
     }
 
     const score = roundScore(finishedResults)

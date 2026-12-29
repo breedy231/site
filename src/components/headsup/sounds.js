@@ -1,5 +1,6 @@
 // WebAudio sound player for the Heads Up game. Buffers are fetched and
-// decoded once per page load; unlock() must be called from a user gesture
+// decoded once each; a file that failed is tried again on the next load()
+// (the next Start). unlock() must be called from a user gesture
 // (the Start button) so iOS allows playback. All files are wav/mp3 —
 // Safari cannot decode ogg or flac.
 const FILES = {
@@ -66,20 +67,28 @@ export const sounds = {
   load() {
     const c = getCtx()
     if (!c) return Promise.resolve()
-    if (!loadPromise) {
-      loadPromise = Promise.all(
-        Object.entries(FILES).map(async ([name, path]) => {
-          try {
-            const response = await fetch(path)
-            const data = await response.arrayBuffer()
-            buffers[name] = await c.decodeAudioData(data)
-          } catch {
-            // missing/undecodable file — that sound stays silent
-          }
-        }),
-      )
-    }
-    return loadPromise
+    // A load already running: everyone shares it.
+    if (loadPromise) return loadPromise
+    const missing = Object.entries(FILES).filter(([name]) => !buffers[name])
+    if (missing.length === 0) return Promise.resolve()
+    const thisLoad = Promise.all(
+      missing.map(async ([name, path]) => {
+        try {
+          const response = await fetch(path)
+          if (!response.ok) return // 404 etc. — never decode an error page
+          const data = await response.arrayBuffer()
+          buffers[name] = await c.decodeAudioData(data)
+        } catch {
+          // missing/undecodable file — that sound stays silent
+        }
+      }),
+    ).then(() => {
+      // Anything still missing: forget this load so the next call (the next
+      // Start) tries those files again instead of staying silent until reload.
+      if (Object.keys(FILES).some(name => !buffers[name])) loadPromise = null
+    })
+    loadPromise = thisLoad
+    return thisLoad
   },
 
   play(name) {
