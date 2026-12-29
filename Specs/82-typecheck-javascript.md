@@ -23,6 +23,8 @@ Surface: tooling, plus JSDoc in React islands and Netlify functions. Nothing vis
    - The rest: vague JSDoc, `{}` defaults, `event.target` types, a missing optional prop (`onReauth`).
 4. Add `npm run typecheck` to the check list in `NIGHT_SHIFT.md`, after the build. CI already runs it once
    the script exists.
+5. In `.github/workflows/main.yml`, remove `--if-present` and the "Does nothing until" comment from the
+   Type-check step, so CI fails if the script ever goes missing. This spec allows that one edit in `.github/`.
 
 ## Rules
 
