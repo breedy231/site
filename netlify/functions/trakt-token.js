@@ -99,9 +99,11 @@ export default async function handler(req) {
 
     // Trakt (or Cloudflare in front of it) can answer with an HTML page. That
     // is not a verdict on the code, so the same code can be sent again.
-    const replyText = await response.text()
+    // The same goes for a reply that breaks off halfway.
+    let replyText = ""
     let data = null
     try {
+      replyText = await response.text()
       data = JSON.parse(replyText)
     } catch {
       data = null

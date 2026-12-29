@@ -166,6 +166,18 @@ describe("trakt-token write auth", () => {
     expect(saveTokens).not.toHaveBeenCalled()
   })
 
+  it("returns 502 with retry when Trakt's reply breaks off halfway", async () => {
+    const reply = new Response("{}", { status: 200 })
+    vi.spyOn(reply, "text").mockRejectedValue(new TypeError("terminated"))
+    fetchMock.mockResolvedValue(reply)
+    const res = await handler(post({ key: KEY }))
+    const body = await res.json()
+    expect(res.status).toBe(502)
+    expect(body.retry).toBe(true)
+    expect(body.error).not.toContain("terminated")
+    expect(saveTokens).not.toHaveBeenCalled()
+  })
+
   it("returns 502 and saves nothing when Trakt's JSON has no tokens", async () => {
     fetchMock.mockResolvedValue(
       new Response("{}", {
