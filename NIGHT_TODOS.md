@@ -26,3 +26,4 @@
 - src/components/headsup/HeadsUpGame.jsx togglePause (spec 73): reads live matchMedia while the rotation effect uses the isPortrait state; if the state ever lags, AWAIT_LANDSCAPE could leave a rotate overlay in landscape. Check on a phone; fix would be setIsPortrait(...) there (human-advocate, code-expert).
 - src/components/headsup/sounds.js:73 a fetch that never answers keeps loadPromise pending forever, so no later Start retries; needs a per-fetch timeout (reviewers flagged, outside spec 74)
 - public/pages-per-day/index.html:428 Open Library lookup fetch has no timeout; a hung request leaves "Searching…" and a disabled Look up button (consider AbortSignal.timeout so it lands on the failure text). Also: check the new failure line at 390px, light and dark.
+- src/components/games/steamSync.js:35 no timeout on the Steam fetch: a reply that never comes keeps inFlight true, so later tab returns never refetch (progressSync.js uses 15 s)
