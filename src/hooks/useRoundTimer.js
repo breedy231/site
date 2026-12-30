@@ -4,6 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react"
 // derives whole seconds from the clock, so a round is exactly as long as it
 // claims. secondsLeft only updates when the displayed integer changes, and
 // it is never an effect dependency anywhere.
+/**
+ * @param {{ onTick?: (secondsLeft: number) => void, onExpire?: () => void }} [options]
+ */
 export function useRoundTimer({ onTick, onExpire } = {}) {
   const [secondsLeft, setSecondsLeft] = useState(0)
 

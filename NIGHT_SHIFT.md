@@ -24,6 +24,7 @@ Personal site, so tone and polish matter. Public pages must not break.
 
 ```bash
 npm run build      # astro build, outputs dist/
+npm run typecheck # tsc over src/ and netlify/ JS (needs the build's .astro/types.d.ts)
 npm test           # vitest run, *.test.js next to the code
 ```
 

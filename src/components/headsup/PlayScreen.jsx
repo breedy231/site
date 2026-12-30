@@ -19,7 +19,8 @@ const PlayScreen = ({
   <div
     className="relative flex h-full touch-none flex-col select-none"
     onPointerDown={event => {
-      if (paused || event.target.closest("button")) return
+      if (paused || /** @type {Element} */ (event.target).closest("button"))
+        return
       onMark(event.clientX < window.innerWidth / 2)
     }}
   >

@@ -124,6 +124,17 @@ export function parseBackupRequest(url, method) {
 //   build          (copy) => what to save over the live record
 // An invalid name is refused before any store is opened. Errors are logged
 // without record content.
+/**
+ * @param {{
+ *   action: string,
+ *   name?: string | null,
+ *   kind: string,
+ *   key: string,
+ *   openMainStore: () => any, // a Netlify Blobs store; its type is not worth restating here
+ *   build: (copy: any) => any, // takes a parsed stored record, returns the one to save
+ *   now: Date,
+ * }} options
+ */
 export async function serveBackupAction({
   action,
   name,

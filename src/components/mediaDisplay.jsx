@@ -10,7 +10,8 @@ const MediaImage = ({ src, alt, className = "" }) => {
         alt={alt}
         className="h-full w-full object-cover"
         onError={e => {
-          e.target.style.display = "none"
+          const img = /** @type {HTMLElement} */ (e.target)
+          img.style.display = "none"
         }}
       />
     </div>

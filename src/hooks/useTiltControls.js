@@ -33,6 +33,9 @@ const isIOS = () =>
 //
 // One stable listener; every fast-changing value lives in a ref. No React
 // state is ever set from the sensor path — consumers poll getDebugState().
+/**
+ * @param {{ onAction?: (action: string) => void }} [options]
+ */
 export function useTiltControls({ onAction } = {}) {
   const supported =
     typeof window !== "undefined" && "DeviceMotionEvent" in window
@@ -147,8 +150,11 @@ export function useTiltControls({ onAction } = {}) {
   const requestPermission = useCallback(async () => {
     if (!supported) return "unavailable"
     try {
-      if (typeof DeviceMotionEvent.requestPermission === "function") {
-        const result = await DeviceMotionEvent.requestPermission()
+      const motionEvent = /** @type {DeviceMotionEventWithPermission} */ (
+        /** @type {unknown} */ (DeviceMotionEvent)
+      )
+      if (typeof motionEvent.requestPermission === "function") {
+        const result = await motionEvent.requestPermission()
         const state = result === "granted" ? "granted" : "denied"
         setPermission(state)
         return state
