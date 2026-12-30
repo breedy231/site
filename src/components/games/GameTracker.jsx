@@ -294,7 +294,9 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
   const theme = game.theme || "plain"
   // Tint the HUD with the accent of the area the objective is in.
   const wrapperStyle = nextRegion?.accent
-    ? { "--area-accent": nextRegion.accent }
+    ? /** @type {import("react").CSSProperties} */ ({
+        "--area-accent": nextRegion.accent,
+      })
     : undefined
   const hudClass = `hud hud-${theme} ${DARK_THEMES.has(theme) ? "dark" : ""}`
   // Full-bleed: the HUD background fills the viewport, content stays a

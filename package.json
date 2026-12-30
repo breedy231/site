@@ -11,6 +11,7 @@
     "start": "astro dev",
     "preview": "astro preview",
     "test": "vitest run",
+    "typecheck": "tsc",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,md,astro}\"",
     "prepare": "husky install || true"
   },

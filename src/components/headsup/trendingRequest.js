@@ -24,7 +24,7 @@ async function fetchWords(fetchFn, signal) {
 
 export function createTrendingRequest({
   // Not `fetch` itself: a bare fetch stored on an object throws in browsers.
-  fetchFn = (...args) => fetch(...args),
+  fetchFn = (/** @type {Parameters<typeof fetch>} */ ...args) => fetch(...args),
 } = {}) {
   const running = new Set()
 

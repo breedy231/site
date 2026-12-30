@@ -107,7 +107,7 @@ const readJson = async res => {
 // `flush()` is the one send that may run beside another request.
 export function createProgressSync({
   url,
-  fetchFn = (...args) => fetch(...args),
+  fetchFn = (/** @type {Parameters<typeof fetch>} */ ...args) => fetch(...args),
   getKey,
   onState,
   onStatus,

@@ -65,6 +65,15 @@ ReauthControls.propTypes = {
   onReauth: PropTypes.func.isRequired,
 }
 
+/**
+ * @param {{
+ *   title: string,
+ *   error?: string | null,
+ *   loading?: boolean,
+ *   children?: import("react").ReactNode,
+ *   onReauth?: () => void,
+ * }} props
+ */
 const MediaSection = ({ title, error, loading, children, onReauth }) => {
   const showAdminControls = isAdmin()
 
