@@ -339,6 +339,13 @@
     return Math.round((to - from) / 86400000);
   }
 
+  // Days to spread the pages over. A deadline of today (0 days left) still
+  // leaves today to read in, so it counts as 1. A negative number (deadline
+  // already passed) is returned unchanged.
+  function planDays(daysLeft){
+    return daysLeft === 0 ? 1 : daysLeft;
+  }
+
   // Pages read, always within 0..total. Pages mode takes whole pages (blank or
   // text is 0); percent mode takes a decimal percent, 0..100. The text in the
   // box stays as typed.
@@ -610,7 +617,7 @@
       return;
     }
 
-    const daysLeft = daysLeftUntil(new Date(), deadlineInput.value);
+    const daysLeft = planDays(daysLeftUntil(new Date(), deadlineInput.value));
 
     if(daysLeft <= 0){
       resultSlot.innerHTML = '<div class="error-msg">That deadline has already passed.</div>';
@@ -878,24 +885,6 @@
   link.href = URL.createObjectURL(blob);
   document.head.appendChild(link);
 })();
-</script>
-
-<!-- Minimal service worker for offline -->
-<script>
-if('serviceWorker' in navigator){
-  const sw = `
-    const CACHE = 'ppd-v4';
-    const URLS = [self.location.href];
-    self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c=>c.addAll(URLS))));
-    self.addEventListener('fetch', e => {
-      e.respondWith(
-        caches.match(e.request).then(r => r || fetch(e.request).catch(()=>caches.match(self.location.href)))
-      );
-    });
-  `;
-  const blob = new Blob([sw], {type:'application/javascript'});
-  navigator.serviceWorker.register(URL.createObjectURL(blob)).catch(()=>{});
-}
 </script>
 </body>
 </html>

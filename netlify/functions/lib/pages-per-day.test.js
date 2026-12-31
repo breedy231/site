@@ -15,7 +15,7 @@ function load() {
   expect(end).toBeGreaterThan(start)
   const code = html.slice(start, end)
   return new Function(
-    `${code}; return { ymdLocal, daysLeftUntil, pagesDone, samePickedBook }`,
+    `${code}; return { ymdLocal, daysLeftUntil, planDays, pagesDone, samePickedBook }`,
   )()
 }
 
@@ -81,6 +81,20 @@ describe("daysLeftUntil", () => {
     process.env.TZ = "Asia/Tokyo"
     const { daysLeftUntil } = load()
     expect(daysLeftUntil(new Date(2026, 11, 30, 9, 0), "2027-01-02")).toBe(3)
+  })
+})
+
+describe("planDays", () => {
+  const { planDays } = load()
+
+  it("counts the deadline day itself as one day", () => {
+    expect(planDays(0)).toBe(1)
+  })
+
+  it("keeps every other number as it is", () => {
+    expect(planDays(1)).toBe(1)
+    expect(planDays(7)).toBe(7)
+    expect(planDays(-1)).toBe(-1)
   })
 })
 
@@ -249,12 +263,32 @@ describe("calculator left open overnight", () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 11, 29, 22, 0))
     const page = boot(book)
-    vi.setSystemTime(new Date(2026, 11, 31, 7, 0))
+    vi.setSystemTime(new Date(2027, 0, 1, 7, 0))
     page.winListeners.pageshow()
     expect(page.result()).toContain("That deadline has already passed.")
-    expect(page.min()).toBe("2026-12-31")
+    expect(page.min()).toBe("2027-01-01")
     expect(page.setItem).not.toHaveBeenCalled()
     expect(page.document.dispatchEvent).not.toHaveBeenCalled()
+  })
+
+  it("treats a deadline of today as one day left", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 31, 7, 0))
+    const page = boot({ ...book, pagesRead: "150" })
+    expect(page.result()).toContain("150<span>pg/day")
+    expect(page.result()).toContain('<div class="m-val">1</div>')
+    expect(page.result()).not.toContain("already passed")
+  })
+
+  it("still says the deadline passed for yesterday", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2027, 0, 1, 7, 0))
+    const page = boot({ ...book, pagesRead: "150" })
+    expect(page.result()).toContain("That deadline has already passed.")
+  })
+
+  it("no longer registers a service worker", () => {
+    expect(html).not.toContain("serviceWorker")
   })
 
   it("shows the full book left for a negative pages-read", () => {
