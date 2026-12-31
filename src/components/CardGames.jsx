@@ -10,6 +10,7 @@ import {
   clearScore,
   createStore,
   declareWinner,
+  mayClearScore,
   undoWin,
 } from "./cards/cardsStorage"
 
@@ -272,7 +273,7 @@ function GameDetail({
           onBump={(key, delta) => onBump(game.id, key, delta)}
           onDeclare={key => onDeclare(game.id, key)}
           onCancel={() => {
-            onCancelScore(game.id)
+            if (onCancelScore(game.id) === false) return
             setScoring(false)
           }}
           onFinish={winnerKey => {
@@ -450,6 +451,24 @@ const CardGames = () => {
       ? scores[game.id]
       : undefined
 
+  // "Cancel" in the scorekeeper. Returns true when the scorekeeper may close.
+  // Asks if this tab's `scores` has an entry for the game, or else the stored
+  // text now does (another tab may have added one). No: nothing is written and
+  // it returns false. Yes: clears what is stored now. No entry anywhere: there
+  // is nothing to clear, so nothing is written. A failed save returns false.
+  function cancelScore(game, gameId) {
+    if (!hasScore(game)) return true
+    const known = Object.hasOwn(scores, gameId) ? scores : scoreStore.peek()
+    if (!Object.hasOwn(known, gameId)) return true
+    const sure = mayClearScore(
+      known,
+      gameId,
+      question => typeof window !== "undefined" && window.confirm(question),
+    )
+    if (!sure) return false
+    return changeScores(prev => clearScore(prev, gameId)).saved
+  }
+
   function recordWin(gameId, winnerKey) {
     const result = store.change(prev => ({
       ...prev,
@@ -597,13 +616,7 @@ const CardGames = () => {
                       onDeclare={(id, key) =>
                         changeScores(prev => declareWinner(prev, id, key))
                       }
-                      onCancelScore={id => {
-                        // Always a change: it clears what is stored now, which
-                        // may be a score another tab added.
-                        if (hasScore(game)) {
-                          changeScores(prev => clearScore(prev, id))
-                        }
-                      }}
+                      onCancelScore={id => cancelScore(game, id)}
                       onRecordWin={recordWin}
                     />
                   )}

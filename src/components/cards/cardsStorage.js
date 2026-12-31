@@ -192,6 +192,14 @@ export function clearScore(scores, gameId) {
   return withEntry(scores, gameId, { a: 0, b: 0, declared: null })
 }
 
+// True when this game's score may be cleared: at once when `scores` has no
+// entry for it (nothing to lose), else whatever confirmFn answers. A declared
+// winner at 0 to 0 is an entry.
+export function mayClearScore(scores, gameId, confirmFn) {
+  if (!has(scores, gameId)) return true
+  return Boolean(confirmFn("Clear this score?"))
+}
+
 // Never throws. Returns { state, damaged }. An entry that is not exactly
 // { a: whole, b: whole, declared: "a" | "b" | null } is dropped and counts as
 // damage (the store keeps a copy of the text first).
@@ -314,5 +322,23 @@ export function createStore(getStorage, key, clean) {
     return { state, saved: true }
   }
 
-  return { getState, change }
+  // The stored text read again, cleaned, with the unsaved changes on top. For
+  // asking "is there something stored now?" Writes nothing (no damaged copy
+  // either) and never throws; if storage cannot be read it is `getState()`.
+  function peek() {
+    let text
+    try {
+      text = getStorage().getItem(key)
+    } catch {
+      return state
+    }
+    let next = clean(text).state
+    for (const pendingFn of pending) {
+      const result = applyChange(pendingFn, next)
+      if (result.ok) next = result.state
+    }
+    return next
+  }
+
+  return { getState, change, peek }
 }
