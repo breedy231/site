@@ -20,6 +20,11 @@ spec can be.
   the next save would delete them from the phone for good. Spec 28's crash
   guard is the whole fix.
 
+- 2026-12-28, offline use: only `/lang` shows its saved plan when the login check cannot be answered (spec 86).
+  No service worker for `/cards`, `/headsup` or `/lang`.
+- 2026-12-28, pages per day: no offline support. The service worker code never ran and is deleted (spec 88),
+  not revived.
+
 ## Projects in the queue (2026-12-23)
 
 Work in number order. Each step leaves the site working, so a night can stop
@@ -109,3 +114,23 @@ Checked and not bugs (do not re-propose): the `/cards` "Quick" filter (`tags.len
 a Spanish phone copy without `checked` (`applyList` repairs it at start).
 
 Waiting for Brendan: the `draft-*.md` files.
+
+## Projects in the queue (2026-12-30)
+
+Work in number order. Each step leaves the site working.
+
+### A. Saved things are not thrown away by accident (83, 84)
+
+Cards asks before clearing a score, and added tracker items can be removed. Keeping unsent tracker
+changes on the phone waits for Brendan's answer (draft).
+
+### B. Pages per day (87 to 89)
+
+A new book starts at zero, the deadline day counts, and a stalled search gives up. In number order (one file).
+
+### Single specs (86, 90 to 92)
+
+The Spanish plan shows with poor signal, a stalled Steam request ends, a signal that returns mid-send is used,
+and an unreachable Trakt offers "Try again". No order needed.
+
+Waiting for Brendan: `draft-honeymoon-archive-saving.md`.
