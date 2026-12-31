@@ -16,6 +16,7 @@ const ChecklistItem = ({
   onToggleDone,
   onTogglePin,
   onNoteChange,
+  onRemove,
 }) => {
   const [showNote, setShowNote] = useState(Boolean(note))
 
@@ -24,6 +25,12 @@ const ChecklistItem = ({
   const steamTitle = unlockedOn
     ? `Unlocked on Steam ${unlockedOn}`
     : "Unlocked on Steam"
+
+  const askRemove = () => {
+    if (window.confirm(`Remove "${item.name}"? Its tick and note go too.`)) {
+      onRemove()
+    }
+  }
 
   const wiki = buildLink(links?.wiki, item.name)
   const map = buildLink(links?.map, item.name)
@@ -92,6 +99,16 @@ const ChecklistItem = ({
                 map
               </a>
             )}
+            {onRemove && canWrite && (
+              <button
+                type="button"
+                onClick={askRemove}
+                aria-label={`Remove ${item.name}`}
+                className="ml-2 min-h-11 px-2 underline decoration-(--hud-accent) underline-offset-2"
+              >
+                remove
+              </button>
+            )}
           </div>
 
           {item.hint && (
@@ -148,6 +165,7 @@ ChecklistItem.propTypes = {
   onToggleDone: PropTypes.func.isRequired,
   onTogglePin: PropTypes.func.isRequired,
   onNoteChange: PropTypes.func.isRequired,
+  onRemove: PropTypes.func,
 }
 
 export default ChecklistItem

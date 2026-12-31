@@ -33,6 +33,8 @@ const EDITS = [
   { type: "closed", id: "caelid", value: true },
   { type: "addCustom", regionId: "limgrave", item: ITEM },
   { type: "addCustom", regionId: "caelid", item: ITEM },
+  { type: "removeCustom", regionId: "limgrave", id: "c1" },
+  { type: "removeCustom", regionId: "limgrave", id: "margit" },
 ]
 
 describe("applyEdit", () => {
@@ -114,6 +116,94 @@ describe("applyEdit", () => {
     }
     const state = base()
     expect(applyEdit(state, edit)).toBe(state)
+  })
+
+  describe("removeCustom", () => {
+    // A mixed state: two added items in limgrave, one in caelid, ticks, notes
+    // and a pin on added and YAML items alike.
+    const mixed = () => ({
+      ...EMPTY_STATE,
+      done: { margit: true, c1: true, c2: true },
+      notes: { margit: "hit it", c1: "typo", c2: "keep" },
+      stats: { level: 5 },
+      closed: { limgrave: true },
+      pin: "c1",
+      custom: {
+        limgrave: [
+          { id: "c1", kind: "area", name: "Cvae" },
+          { id: "c2", kind: "area", name: "Ruins" },
+        ],
+        caelid: [{ id: "c3", kind: "area", name: "Swamp" }],
+      },
+    })
+    const remove = (regionId, id) => ({ type: "removeCustom", regionId, id })
+
+    it("removes the item, its tick, its note and its pin", () => {
+      const next = applyEdit(mixed(), remove("limgrave", "c1"))
+      expect(next.custom.limgrave).toEqual([
+        { id: "c2", kind: "area", name: "Ruins" },
+      ])
+      expect("c1" in next.done).toBe(false)
+      expect("c1" in next.notes).toBe(false)
+      expect(next.pin).toBeNull()
+    })
+
+    it("leaves everything else as it was", () => {
+      const before = mixed()
+      const next = applyEdit(before, remove("limgrave", "c1"))
+      expect(next.done).toEqual({ margit: true, c2: true })
+      expect(next.notes).toEqual({ margit: "hit it", c2: "keep" })
+      expect(next.stats).toEqual(before.stats)
+      expect(next.closed).toEqual(before.closed)
+      expect(next.custom.caelid).toEqual(before.custom.caelid)
+    })
+
+    it("keeps a pin on another item", () => {
+      const state = { ...mixed(), pin: "c2" }
+      expect(applyEdit(state, remove("limgrave", "c1")).pin).toBe("c2")
+    })
+
+    it("drops the region key when its list becomes empty", () => {
+      const next = applyEdit(mixed(), remove("caelid", "c3"))
+      expect("caelid" in next.custom).toBe(false)
+      expect(next.custom.limgrave).toHaveLength(2)
+    })
+
+    it("does nothing for a YAML id, an unknown id or the wrong region", () => {
+      const state = mixed()
+      expect(applyEdit(state, remove("limgrave", "margit"))).toBe(state)
+      expect(applyEdit(state, remove("limgrave", "nope"))).toBe(state)
+      expect(applyEdit(state, remove("caelid", "c1"))).toBe(state)
+      expect(applyEdit(state, remove("nowhere", "c1"))).toBe(state)
+      expect(
+        applyEdit({ ...state, custom: undefined }, remove("a", "c1")),
+      ).toEqual({ ...state, custom: undefined })
+    })
+
+    it("applying it twice gives the same result as once", () => {
+      const once = applyEdit(mixed(), remove("limgrave", "c1"))
+      expect(applyEdit(once, remove("limgrave", "c1"))).toBe(once)
+    })
+
+    it("addCustom then removeCustom through applyEdits leaves no item", () => {
+      const item = { id: "c9", kind: "area", name: "Oops" }
+      const next = applyEdits(EMPTY_STATE, [
+        { type: "addCustom", regionId: "limgrave", item },
+        { type: "done", id: "c9", value: true },
+        { type: "note", id: "c9", value: "x" },
+        { type: "pin", id: "c9" },
+        remove("limgrave", "c9"),
+      ])
+      expect(next).toEqual(EMPTY_STATE)
+    })
+
+    it("is not append-only: a newer one replaces an older for the same id", () => {
+      const edits = [remove("limgrave", "c1"), remove("limgrave", "c1")].reduce(
+        addEdit,
+        [],
+      )
+      expect(edits).toHaveLength(1)
+    })
   })
 
   it("an unknown type returns the same state", () => {

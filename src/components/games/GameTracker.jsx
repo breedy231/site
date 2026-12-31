@@ -152,6 +152,12 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
     })
   }
 
+  const onRemoveCustom = (regionId, id) => {
+    update({ type: "removeCustom", regionId, id })
+    // The detail panel for that item has nothing left to show.
+    if (focus?.type === "item" && focus.id === id) setFocus(null)
+  }
+
   const saveKey = e => {
     e.preventDefault()
     setKey(keyDraft)
@@ -165,22 +171,27 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
       ? items.filter(item => state.pin === item.id || !isDone(item))
       : items
 
-  const renderItem = item => (
-    <ChecklistItem
-      key={item.id}
-      item={item}
-      badge={kindBadge(kinds, item.kind)}
-      links={game.links}
-      done={isDone(item)}
-      steamUnlock={steamUnlockAt(item, achievements)}
-      note={state.notes[item.id]}
-      pinned={state.pin === item.id}
-      canWrite={canEdit}
-      onToggleDone={() => onToggleDone(item.id)}
-      onTogglePin={() => onTogglePin(item.id)}
-      onNoteChange={value => onNoteChange(item.id, value)}
-    />
-  )
+  const renderItem = item => {
+    const regionId = regionOf[item.id]?.id
+    const added = state.custom[regionId]?.some(c => c.id === item.id)
+    return (
+      <ChecklistItem
+        key={item.id}
+        item={item}
+        badge={kindBadge(kinds, item.kind)}
+        links={game.links}
+        done={isDone(item)}
+        steamUnlock={steamUnlockAt(item, achievements)}
+        note={state.notes[item.id]}
+        pinned={state.pin === item.id}
+        canWrite={canEdit}
+        onToggleDone={() => onToggleDone(item.id)}
+        onTogglePin={() => onTogglePin(item.id)}
+        onNoteChange={value => onNoteChange(item.id, value)}
+        onRemove={added ? () => onRemoveCustom(regionId, item.id) : undefined}
+      />
+    )
+  }
 
   const renderDetail = () => {
     if (!focus) return null
@@ -253,6 +264,7 @@ const GameTracker = ({ game, notesHtml, fullBleed = false }) => {
               onTogglePin={onTogglePin}
               onNoteChange={onNoteChange}
               onAddCustom={name => onAddCustom(region.id, name)}
+              onRemoveCustom={id => onRemoveCustom(region.id, id)}
             />
           ))}
         </div>

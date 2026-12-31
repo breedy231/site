@@ -21,6 +21,7 @@ const RegionSection = ({
   onTogglePin,
   onNoteChange,
   onAddCustom,
+  onRemoveCustom,
 }) => {
   const [draft, setDraft] = useState("")
 
@@ -89,6 +90,11 @@ const RegionSection = ({
                 onToggleDone={() => onToggleDone(item.id)}
                 onTogglePin={() => onTogglePin(item.id)}
                 onNoteChange={value => onNoteChange(item.id, value)}
+                onRemove={
+                  custom.some(c => c.id === item.id)
+                    ? () => onRemoveCustom(item.id)
+                    : undefined
+                }
               />
             ))}
           </ul>
@@ -141,6 +147,7 @@ RegionSection.propTypes = {
   onTogglePin: PropTypes.func.isRequired,
   onNoteChange: PropTypes.func.isRequired,
   onAddCustom: PropTypes.func.isRequired,
+  onRemoveCustom: PropTypes.func.isRequired,
 }
 
 export default RegionSection
