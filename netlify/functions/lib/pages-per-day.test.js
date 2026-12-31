@@ -313,9 +313,12 @@ describe("book lookup answers", () => {
   function fakeFetch() {
     const calls = []
     const fetch = vi.fn(
-      () =>
+      (url, init) =>
         new Promise((resolve, reject) => {
-          calls.push({ resolve, reject })
+          const signal = init?.signal
+          calls.push({ resolve, reject, init })
+          // a real fetch rejects when its signal aborts
+          signal?.addEventListener("abort", () => reject(signal.reason))
         }),
     )
     return { fetch, calls }
@@ -569,6 +572,95 @@ describe("book lookup answers", () => {
     await done
     page.fireTimer(0)
     expect(page.dropdown.innerHTML).toContain("Dune")
+  })
+
+  describe("time limit", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    // Stands in for AbortSignal.timeout: hands out a signal the test aborts.
+    function stubTimeout() {
+      const controller = new AbortController()
+      const timeout = vi.fn(() => controller.signal)
+      vi.stubGlobal("AbortSignal", { timeout })
+      return {
+        timeout,
+        expire: () =>
+          controller.abort(new DOMException("timed out", "TimeoutError")),
+      }
+    }
+
+    it("gives the request a 10 s signal", async () => {
+      const { timeout } = stubTimeout()
+      const page = boot()
+      const done = page.search("dune")
+      expect(timeout).toHaveBeenCalledWith(10000)
+      expect(page.calls[0].init.signal).toBeDefined()
+      page.calls[0].resolve(ok([{ title: "Dune" }]))
+      await done
+      expect(page.dropdown.innerHTML).toContain("Dune")
+    })
+
+    it("a request that never answers fails after the limit and frees the button", async () => {
+      const { expire } = stubTimeout()
+      const page = boot()
+      const done = page.search("dune")
+      expect(page.button.disabled).toBe(true)
+      expect(page.dropdown.innerHTML).toContain("Searching")
+      expire()
+      await done
+      expect(page.dropdown.innerHTML).toContain(FAILED)
+      expect(page.button.disabled).toBe(false)
+      expect(page.button.textContent).toBe("Look up")
+      // a new search can start
+      const again = page.search("dune")
+      expect(page.calls).toHaveLength(2)
+      page.calls[1].resolve(ok([{ title: "Dune" }]))
+      await again
+      expect(page.dropdown.innerHTML).toContain("Dune")
+    })
+
+    it("a body that stalls is cut off by the same limit", async () => {
+      const { expire } = stubTimeout()
+      const page = boot()
+      const done = page.search("dune")
+      const { signal } = page.calls[0].init
+      page.calls[0].resolve({
+        ok: true,
+        json: () =>
+          new Promise((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason))
+          }),
+      })
+      // let searchBooks reach json() before the limit expires
+      await new Promise(resolve => setImmediate(resolve))
+      expire()
+      await done
+      expect(page.dropdown.innerHTML).toContain(FAILED)
+      expect(page.button.disabled).toBe(false)
+      expect(page.button.textContent).toBe("Look up")
+    })
+
+    it("sends no signal when AbortSignal.timeout is missing", async () => {
+      vi.stubGlobal("AbortSignal", {})
+      const page = boot()
+      const done = page.search("dune")
+      expect(page.calls[0].init?.signal).toBeUndefined()
+      page.calls[0].resolve(ok([{ title: "Dune" }]))
+      await done
+      expect(page.dropdown.innerHTML).toContain("Dune")
+    })
+
+    it("sends no signal when AbortSignal does not exist", async () => {
+      vi.stubGlobal("AbortSignal", undefined)
+      const page = boot()
+      const done = page.search("dune")
+      expect(page.calls[0].init?.signal).toBeUndefined()
+      page.calls[0].resolve(ok([{ title: "Dune" }]))
+      await done
+      expect(page.dropdown.innerHTML).toContain("Dune")
+    })
   })
 
   describe("picking a book and the progress", () => {
