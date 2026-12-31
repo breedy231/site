@@ -318,6 +318,10 @@
   let author = '';
   let pagesReadValue = '';
   let percentReadValue = '';
+  // Which book the pages read belong to (a title), and whether that title
+  // came from the lookup dropdown.
+  let progressFor = '';
+  let progressPicked = false;
 
   // ppd:begin
   // Calendar-date helpers: local YYYY-MM-DD, and whole days between local
@@ -350,6 +354,40 @@
     }
     return Math.min(Math.max(read, 0), total);
   }
+
+  // A title as compared for "same book": lower case, single spaces, no
+  // trailing bracketed part ("(Dune, #1)"), no leading the / a / an.
+  function normTitle(t){
+    return String(t == null ? '' : t)
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\s*[(\[][^()\[\]]*[)\]]$/, '')
+      .trim()
+      .replace(/^(the|a|an) /, '')
+      .trim();
+  }
+
+  // Equal after normTitle, or one is exactly the other's part before its
+  // first ":". Two different subtitles after one prefix do not match.
+  function titlesMatch(a, b){
+    const x = normTitle(a);
+    const y = normTitle(b);
+    if(!x || !y) return false;
+    if(x === y) return true;
+    const head = t => t.split(':')[0].trim();
+    return head(x) === y || head(y) === x;
+  }
+
+  // Do the pages read still belong to the book just picked? progressFor is
+  // the title they were saved under; progressPicked says it came from the
+  // dropdown; query is the text the search sent. When in doubt, say true:
+  // keeping pages by mistake costs less than clearing them by mistake.
+  function samePickedBook(progressFor, progressPicked, query, picked){
+    if(!normTitle(progressFor)) return true;
+    if(titlesMatch(progressFor, picked)) return true;
+    return !progressPicked && titlesMatch(progressFor, query);
+  }
   // ppd:end
 
   deadlineInput.min = ymdLocal(new Date());
@@ -365,6 +403,8 @@
       if(saved.percentRead) percentReadValue = String(saved.percentRead);
       if(saved.mode === 'pct') mode = 'pct';
       if(saved.deadline) deadlineInput.value = saved.deadline;
+      progressFor = typeof saved.progressFor === 'string' ? saved.progressFor : (saved.title || '');
+      progressPicked = saved.progressPicked === true;
     }
   } catch(e){}
 
@@ -409,12 +449,15 @@
         percentRead: percentReadValue,
         mode,
         deadline: deadlineInput.value,
+        progressFor,
+        progressPicked,
       }));
     } catch(e){}
     document.dispatchEvent(new CustomEvent('ppd:book'));
   }
 
   let lastResults = [];
+  let lastQuery = ''; // the text that search sent; belongs with lastResults
   // Each search gets a number. Only the newest search may show its answer, and
   // not if an outside tap closed the dropdown (closedUpTo) or the title changed.
   let searchSeq = 0;
@@ -465,6 +508,7 @@
       return;
     }
     lastResults = books;
+    lastQuery = q;
     if(!books.length){
       dropdown.innerHTML = '<div class="dd-msg">No results \u2014 enter pages manually</div>';
       noticeTimer = setTimeout(()=>{ dropdown.innerHTML=''; }, 2000);
@@ -485,9 +529,19 @@
     dropdown.querySelectorAll('.dd-item').forEach(el=>{
       el.addEventListener('click', ()=>{
         const b = lastResults[+el.dataset.idx];
+        const same = samePickedBook(progressFor, progressPicked, lastQuery, b.title);
         titleInput.value = b.title;
         author = b.authors === 'Unknown' ? '' : b.authors;
+        if(!same){
+          // A different book: its pages read start empty. Deadline and mode stay.
+          pagesReadValue = '';
+          percentReadValue = '';
+          pagesReadInput.value = '';
+          if(!b.pages) totalPagesInput.value = '';
+        }
         if(b.pages) totalPagesInput.value = b.pages;
+        progressFor = b.title;
+        progressPicked = true;
         dropdown.innerHTML = '';
         saveState();
         calc();
@@ -532,8 +586,16 @@
   titleInput.addEventListener('input', ()=>{ author = ''; saveState(); });
 
   // --- Calculation ---
-  totalPagesInput.addEventListener('input', ()=>{ saveState(); calc(); });
-  pagesReadInput.addEventListener('input', ()=>{ saveState(); calc(); });
+  // Numbers typed now belong to whatever title is in the box. Typing the title
+  // itself changes nothing here.
+  function claimProgress(){
+    if(titleInput.value !== progressFor){
+      progressFor = titleInput.value;
+      progressPicked = false;
+    }
+  }
+  totalPagesInput.addEventListener('input', ()=>{ claimProgress(); saveState(); calc(); });
+  pagesReadInput.addEventListener('input', ()=>{ claimProgress(); saveState(); calc(); });
   deadlineInput.addEventListener('input', ()=>{ saveState(); calc(); });
 
   function calc(){
