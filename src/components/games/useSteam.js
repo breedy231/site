@@ -49,7 +49,7 @@ export default function useSteam(appid) {
 
     const sync = createSteamSync({
       url: `${getApiUrl()}?appid=${encodeURIComponent(appid)}`,
-      fetchFn: url => fetch(url),
+      fetchFn: (url, init) => fetch(url, init),
       // Called for the first answer (good or empty) and for later changes.
       onData: next => {
         setData(next)
