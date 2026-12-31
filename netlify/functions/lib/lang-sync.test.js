@@ -1065,6 +1065,37 @@ describe("expired login (401)", () => {
     expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
   })
 
+  it("start() offline shows the phone copy, lists a mark, and a later 401 asks for login and keeps it", async () => {
+    // The page shows the saved plan when the login check cannot be answered
+    // (lang-gate.test.js); this is what start() then does with no signal.
+    const storage = memoryStorage({
+      [KEY]: JSON.stringify({ checked: { "w1a-d0": 1 }, start: "2026-11-09" }),
+    })
+    const server = fakeServer({ record: SERVER(), getFails: true })
+    const { sync, states, loginNeeded } = make({ server, storage })
+    sync.start()
+    expect(states).toEqual([{ checked: { "w1a-d0": 1 }, start: "2026-11-09" }])
+    sync.setMark("w1a-d1", true)
+    const marks = { "w1a-d0": 1, "w1a-d1": 1 }
+    expect(JSON.parse(storage.data[`${KEY}-unsent`]).marks).toEqual({
+      "w1a-d1": 1,
+    })
+    await tick(600)
+    expect(loginNeeded).not.toHaveBeenCalled()
+    expect(server.posts).toHaveLength(0)
+    // the signal returns, but the cookie is gone
+    server.getFails = false
+    server.status = 401
+    await tick(60000)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    expect(server.posts).toHaveLength(0)
+    expect(sync.getState().checked).toEqual(marks)
+    expect(JSON.parse(storage.data[KEY]).checked).toEqual(marks)
+    expect(JSON.parse(storage.data[`${KEY}-unsent`]).marks).toEqual({
+      "w1a-d1": 1,
+    })
+  })
+
   it("a second 401 after resume() calls it again", async () => {
     const server = fakeServer({ record: SERVER() })
     const { sync, loginNeeded } = make({ server })
