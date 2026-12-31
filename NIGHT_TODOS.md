@@ -13,17 +13,13 @@
 - netlify/functions/history.js:98 logs the whole body of a failed history fetch (not a token reply; check against the spec 41 rule).
 - src/components/headsup/HeadsUpGame.jsx (visibilitychange listener from spec 63): consider also calling `pauseIfHidden` on `pagehide` as a backup for browsers that freeze the page without a visibilitychange; not verified on a device.
 - src/components/CardGames.jsx (recordWin): when the win's save fails the board still shows the win with no notice; consider a "not saved, score kept" line (designer, spec 66).
-- src/components/CardGames.jsx (Scorekeeper Cancel): Cancel now wipes the stored score in one tap, right under "Record win"; consider relabel "Clear score" or a confirm (designer, spec 66).
 - src/components/CardGames.jsx (GameDetail): button still says "Start scoring this game" when a score exists; consider "Resume scoring (5 – 3)" (designer, spec 66).
 - src/components/CardGames.jsx (Scorekeeper): score numbers and "is winning" banner are not in an aria-live region (designer, spec 66).
 - src/components/games/GameTracker.jsx (errorBanner `onClick={dismissError}`): tapping the error banner still hides it while ticks stay unsaved and retrying (spec 68 fixed the status text, not the banner; the status line now keeps saying "not saved"/"not loaded").
 - src/components/games/GameTracker.jsx:394 plain-layout header: "12/40 · not loaded" could wrap at 320px (shrink-0 column, no `whitespace-nowrap`); check "not saved"/"not loaded" at 390px and 320px, light and dark, in the morning (designer, spec 68; night agent could not look).
 - public/lang/index.html:1125 applyState() sets startEl.value on every refresh, so an open date picker can snap back to the server date (spec 72 review nit)
-- public/lang/index.html pageVisible(): an online event that arrives while a send is running is dropped; if that send then fails with no new mark, unsent marks wait for the next tap or tab switch (spec 72 code-expert; needs a remembered 'again' flag, not in the spec)
 - src/components/headsup/HeadsUpGame.jsx togglePause: Space/Esc on the "Rotate your phone" overlay resumes a rotate pause while still portrait (desktop keyboard; domain-expert, spec 73).
 - src/components/headsup/PlayScreen.jsx: after "You left the page." a Resume tap in portrait switches to "Rotate your phone" with no hint beforehand; consider "Turn the phone sideways to continue." (human-advocate, spec 73).
 - src/components/headsup/HeadsUpGame.jsx togglePause (spec 73): reads live matchMedia while the rotation effect uses the isPortrait state; if the state ever lags, AWAIT_LANDSCAPE could leave a rotate overlay in landscape. Check on a phone; fix would be setIsPortrait(...) there (human-advocate, code-expert).
 - src/components/headsup/sounds.js:73 a fetch that never answers keeps loadPromise pending forever, so no later Start retries; needs a per-fetch timeout (reviewers flagged, outside spec 74)
-- public/pages-per-day/index.html:428 Open Library lookup fetch has no timeout; a hung request leaves "Searching…" and a disabled Look up button (consider AbortSignal.timeout so it lands on the failure text). Also: check the new failure line at 390px, light and dark.
-- src/components/games/steamSync.js:35 no timeout on the Steam fetch: a reply that never comes keeps inFlight true, so later tab returns never refetch (progressSync.js uses 15 s)
-- netlify/functions/trakt-token.js:~172 the outer catch still answers `error.message` (e.g. a fetch/network error text); check it against the spec 41 rule (human-advocate, spec 81).
+- public/pages-per-day/index.html book lookup: check the "Couldn't search" line at 390px, light and dark.
