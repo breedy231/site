@@ -81,21 +81,37 @@ export default async function handler(req) {
     const clientSecret =
       process.env.TRAKT_CLIENT_SECRET || process.env.GATSBY_TRAKT_CLIENT_SECRET
 
-    const response = await fetch("https://api.trakt.tv/oauth/token", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        // Cloudflare blocks Trakt requests that have no User-Agent.
-        "User-Agent": "brendanreed-site/1.0",
-      },
-      body: JSON.stringify({
-        code,
-        client_id: clientId,
-        client_secret: clientSecret,
-        redirect_uri: redirectUri,
-        grant_type: "authorization_code",
-      }),
-    })
+    let response
+    try {
+      response = await fetch("https://api.trakt.tv/oauth/token", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          // Cloudflare blocks Trakt requests that have no User-Agent.
+          "User-Agent": "brendanreed-site/1.0",
+        },
+        body: JSON.stringify({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code",
+        }),
+        signal: AbortSignal.timeout(8000),
+      })
+    } catch (error) {
+      // Network error or timeout: Trakt never answered us, so the code may or
+      // may not have been used up. Nothing was saved, so the page can offer
+      // "Try again".
+      console.error("trakt-token: could not reach Trakt:", error)
+      return json(
+        {
+          error: "Could not reach Trakt, so nothing was saved. Try again.",
+          retry: true,
+        },
+        502,
+      )
+    }
 
     // Trakt (or Cloudflare in front of it) can answer with an HTML page. That
     // is not a verdict on the code, so the same code can be sent again.
@@ -171,6 +187,6 @@ export default async function handler(req) {
     return json(isDev ? { ok: true, ...data } : { ok: true })
   } catch (error) {
     console.error("Token exchange error:", error)
-    return json({ error: error.message }, 500)
+    return json({ error: "Token exchange failed" }, 500)
   }
 }

@@ -178,6 +178,56 @@ describe("trakt-token write auth", () => {
     expect(saveTokens).not.toHaveBeenCalled()
   })
 
+  it("gives the Trakt request a time limit", async () => {
+    await handler(post({ key: KEY }))
+    const [, init] = fetchMock.mock.calls[0]
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it.each([
+    ["a network error", new TypeError("fetch failed")],
+    [
+      "a timeout",
+      new DOMException(
+        "The operation was aborted due to timeout",
+        "TimeoutError",
+      ),
+    ],
+  ])(
+    "answers 502 with retry and no raw text when Trakt cannot be reached (%s)",
+    async (_name, failure) => {
+      fetchMock.mockRejectedValue(failure)
+      const res = await handler(post({ key: KEY }))
+      const text = await res.text()
+      expect(res.status).toBe(502)
+      expect(JSON.parse(text)).toEqual({
+        error: "Could not reach Trakt, so nothing was saved. Try again.",
+        retry: true,
+      })
+      expect(text).not.toContain("fetch failed")
+      expect(text).not.toContain("timeout")
+      expect(saveTokens).not.toHaveBeenCalled()
+      expect(errorSpy).toHaveBeenCalled()
+    },
+  )
+
+  it("answers any other unexpected throw with the fixed 500 text", async () => {
+    // A failure outside the fetch and the save branches: the reply object.
+    const reply = new Response("{}", { status: 200 })
+    Object.defineProperty(reply, "ok", {
+      get() {
+        throw new Error("secret internal detail")
+      },
+    })
+    fetchMock.mockResolvedValue(reply)
+    const res = await handler(post({ key: KEY }))
+    const text = await res.text()
+    expect(res.status).toBe(500)
+    expect(JSON.parse(text)).toEqual({ error: "Token exchange failed" })
+    expect(text).not.toContain("secret internal detail")
+    expect(errorSpy).toHaveBeenCalled()
+  })
+
   it("returns 502 and saves nothing when Trakt's JSON has no tokens", async () => {
     fetchMock.mockResolvedValue(
       new Response("{}", {
