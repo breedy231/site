@@ -754,6 +754,10 @@
     var started = false;
     // The login cookie ran out (401): nothing is sent or fetched until resume().
     var waiting = false;
+    // pageVisible() (also the "online" signal) was ignored only because a send was
+    // running. If that send then fails with the list not empty, one more send is
+    // scheduled. Cleared when any send starts, so a failed extra send ends it.
+    var signalDuringSend = false;
     var UNAUTHORIZED = {};  // what request() gives for a 401 on a GET
     var changeSeq = 0;      // goes up on every change made on this page
     // A clear made before the first good GET. Kept in memory only: when that GET
@@ -915,6 +919,7 @@
       if(running || waiting) return;
       clearTimers();
       running = true;
+      signalDuringSend = false;
       var seq = changeSeq;
       var init = { credentials: "same-origin" };
       if(keepalive) init.keepalive = true;
@@ -931,8 +936,9 @@
     function failedGet(isRetry, seq){
       running = false;
       if(waiting) return;
-      // A failed retry is the last timed try; a mark made during it starts a send.
-      if(isRetry && changeSeq > seq && hasUnsent()){ schedule(); return; }
+      // A failed retry is the last timed try; a mark made during it, or the signal
+      // coming back during it, starts one more send.
+      if(isRetry && (changeSeq > seq || signalDuringSend) && hasUnsent()){ schedule(); return; }
       if(!isRetry && hasUnsent()){
         retryTimer = setTimeout(function(){ retryTimer = null; runSend(true, false); }, RETRY_AFTER);
       }
@@ -969,17 +975,19 @@
       if(keepalive && json.length <= 60000) init.keepalive = true;
       request(PROGRESS_URL, init).then(function(r){
         if(r && r.status === 401){ running = false; loginNeeded(); return; }
-        if(r && r.ok) markSent(sent);
-        ended(seq);
-      }, function(){ ended(seq); });
+        var ok = !!(r && r.ok);
+        if(ok) markSent(sent);
+        ended(seq, !ok);
+      }, function(){ ended(seq, true); });
     }
     // A failed POST changes nothing in the list and is not retried on a timer. If
     // the list has entries it did not contain when the send began, the next send
-    // starts after the usual wait.
-    function ended(seq){
+    // starts after the usual wait. So does a failure when the signal came back
+    // during the send (once: that send clears the flag).
+    function ended(seq, failed){
       running = false;
       if(waiting) return;
-      if(changeSeq > seq && hasUnsent()) schedule();
+      if((changeSeq > seq || (failed && signalDuringSend)) && hasUnsent()) schedule();
     }
     function schedule(){
       if(pushTimer) clearTimeout(pushTimer);
@@ -1015,8 +1023,10 @@
       // The page became visible, or the signal came back: do the first load if it
       // never worked, send what is unsent, or take the server copy again if the
       // last good GET is over 30 s old. With nothing unsent that is a GET only.
+      // While a send runs it only notes the signal (signalDuringSend).
       pageVisible: function(){
-        if(!started || running || waiting) return;
+        if(!started || waiting) return;
+        if(running){ signalDuringSend = true; return; }
         var age = Date.now() - lastGetAt; // negative if the clock was set back: stale
         if(!loaded || hasUnsent() || age > STALE_AFTER || age < 0) runSend(false, false);
       },
