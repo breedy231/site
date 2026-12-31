@@ -3,6 +3,7 @@ import { EMPTY, createSteamSync } from "./steamSync"
 
 const URL = "/api/steam?appid=1245620"
 const MIN = 60 * 1000
+const LIMIT = 15 * 1000
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -13,9 +14,9 @@ const ok = body => ({ ok: true, status: 200, json: async () => body })
 // runs instead (to throw or to hold a reply back).
 const setup = script => {
   const queue = [...script]
-  const fetchFn = vi.fn(async url => {
+  const fetchFn = vi.fn(async (url, init) => {
     const next = queue.shift()
-    return typeof next === "function" ? next(url) : next
+    return typeof next === "function" ? next(url, init) : next
   })
   const seen = []
   const sync = createSteamSync({ url: URL, fetchFn, onData: d => seen.push(d) })
@@ -29,7 +30,9 @@ describe("createSteamSync", () => {
   it("loads once and hands over the normalized data", async () => {
     const { sync, fetchFn, seen } = setup([ok(one)])
     await sync.load()
-    expect(fetchFn).toHaveBeenCalledWith(URL)
+    expect(fetchFn).toHaveBeenCalledWith(URL, {
+      signal: expect.any(AbortSignal),
+    })
     expect(seen).toEqual([
       {
         achievements: { ACH_A: 100 },
@@ -174,5 +177,115 @@ describe("createSteamSync", () => {
     vi.advanceTimersByTime(11 * MIN)
     sync.becameVisible()
     expect(fetchFn).toHaveBeenCalledTimes(1)
+  })
+
+  describe("time limit", () => {
+    const never = () => new Promise(() => {})
+
+    it("gives EMPTY 15 s after a first load that never answers", async () => {
+      const { sync, seen } = setup([never])
+      const pending = sync.load()
+      await vi.advanceTimersByTimeAsync(LIMIT - 1)
+      expect(seen).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      expect(seen).toEqual([EMPTY])
+    })
+
+    it("aborts the signal it passed to fetch at the limit", async () => {
+      let signal
+      const { sync } = setup([
+        (url, init) => {
+          signal = init.signal
+          return never()
+        },
+      ])
+      const pending = sync.load()
+      await vi.advanceTimersByTimeAsync(LIMIT - 1)
+      expect(signal.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      expect(signal.aborted).toBe(true)
+    })
+
+    it("fetches again on a later return after a timeout", async () => {
+      const { sync, fetchFn, seen } = setup([never, ok(one)])
+      const pending = sync.load()
+      await vi.advanceTimersByTimeAsync(LIMIT)
+      await pending
+      await vi.advanceTimersByTimeAsync(10 * MIN)
+      await sync.becameVisible()
+      expect(fetchFn).toHaveBeenCalledTimes(2)
+      expect(seen).toHaveLength(2)
+      expect(seen[1].achievements).toEqual({ ACH_A: 100 })
+    })
+
+    it("times out when json() never finishes", async () => {
+      const { sync, seen } = setup([{ ok: true, status: 200, json: never }])
+      const pending = sync.load()
+      await vi.advanceTimersByTimeAsync(LIMIT)
+      await pending
+      expect(seen).toEqual([EMPTY])
+    })
+
+    it("times out even when fetch ignores the signal and rejects late", async () => {
+      let fail
+      const { sync, seen } = setup([
+        () =>
+          new Promise((resolve, reject) => {
+            fail = () => reject(new Error("aborted"))
+          }),
+      ])
+      const pending = sync.load()
+      await vi.advanceTimersByTimeAsync(LIMIT)
+      await pending
+      expect(seen).toEqual([EMPTY])
+      fail() // must not throw or give a second answer
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen).toEqual([EMPTY])
+    })
+
+    it("ignores a reply that comes after the timeout", async () => {
+      let release
+      const { sync, seen } = setup([
+        () =>
+          new Promise(resolve => {
+            release = () => resolve(ok(one))
+          }),
+      ])
+      const pending = sync.load()
+      await vi.advanceTimersByTimeAsync(LIMIT)
+      await pending
+      release()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(seen).toEqual([EMPTY])
+    })
+
+    it("keeps the shown data when a refetch times out", async () => {
+      const { sync, seen } = setup([ok(one), never])
+      await sync.load()
+      await vi.advanceTimersByTimeAsync(11 * MIN)
+      const pending = sync.becameVisible()
+      await vi.advanceTimersByTimeAsync(LIMIT)
+      await pending
+      expect(seen).toHaveLength(1)
+      expect(seen[0].achievements).toEqual({ ACH_A: 100 })
+    })
+
+    it("leaves no timer behind after a normal reply", async () => {
+      const { sync } = setup([ok(one)])
+      await sync.load()
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it("leaves no timer behind after a failed reply", async () => {
+      const { sync } = setup([
+        () => {
+          throw new Error("offline")
+        },
+      ])
+      await sync.load()
+      expect(vi.getTimerCount()).toBe(0)
+    })
   })
 })

@@ -982,6 +982,35 @@ describe("merge with a newer record (spec 51)", () => {
     expect(doneIds(sync.getState())).toEqual(["godrick", "margit"])
   })
 
+  it("a removal answered with 409 is replayed on the newer record", async () => {
+    const typo = { id: "c1", kind: "area", name: "Cvae" }
+    const mine = { id: "c2", kind: "area", name: "Ruins" }
+    const theirs = { id: "c3", kind: "area", name: "Swamp" }
+    const server = makeServer({
+      done: { c1: true },
+      notes: { c1: "typo" },
+      pin: "c1",
+      custom: { limgrave: [typo, mine] },
+    })
+    const { sync } = await loaded(server)
+    server.change({
+      done: { c1: true, godrick: true },
+      notes: { c1: "typo", godrick: "slow" },
+      pin: "c1",
+      custom: { limgrave: [typo, mine], caelid: [theirs] },
+    })
+    sync.update({ type: "removeCustom", regionId: "limgrave", id: "c1" })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(server.puts).toHaveLength(2) // the 409, then the merged save
+    expect(server.record.custom).toEqual({
+      limgrave: [mine],
+      caelid: [theirs],
+    })
+    expect(server.record.done).toEqual({ godrick: true })
+    expect(server.record.notes).toEqual({ godrick: "slow" })
+    expect(server.record.pin).toBeNull()
+  })
+
   it("a note here and a tick there both survive", async () => {
     const server = makeServer({})
     const { sync } = await loaded(server)

@@ -9,6 +9,9 @@
 // - `becameVisible` fetches only if nothing is running and the last fetch
 //   started more than 10 minutes ago (the server caches for 10 minutes).
 // - Never sends `?refresh=1`; the server's cache stays in charge.
+// - Each request gets 15 seconds, reply body included. At the limit the fetch
+//   is aborted and the request counts as failed, so a reply that never comes
+//   cannot block later fetches. A reply after that is ignored.
 
 export const EMPTY = {
   achievements: {},
@@ -19,6 +22,27 @@ export const EMPTY = {
 }
 
 export const REFETCH_AFTER_MS = 10 * 60 * 1000
+const REQUEST_TIMEOUT_MS = 15 * 1000
+
+// Runs `run(signal)` and rejects at the limit even if it ignores the signal.
+const withTimeout = run =>
+  new Promise((resolve, reject) => {
+    const controller = new AbortController()
+    const timeout = setTimeout(() => {
+      controller.abort()
+      reject(new Error("timed out"))
+    }, REQUEST_TIMEOUT_MS)
+    new Promise(start => start(run(controller.signal))).then(
+      value => {
+        clearTimeout(timeout)
+        resolve(value)
+      },
+      err => {
+        clearTimeout(timeout)
+        reject(err)
+      },
+    )
+  })
 
 const normalize = payload => ({
   achievements: payload?.achievements || {},
@@ -41,9 +65,11 @@ export function createSteamSync({ url, fetchFn, onData }) {
     lastStartedAt = Date.now()
     let next = null
     try {
-      const res = await fetchFn(url)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      next = normalize(await res.json())
+      next = await withTimeout(async signal => {
+        const res = await fetchFn(url, { signal })
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return normalize(await res.json())
+      })
     } catch {
       next = null
     }

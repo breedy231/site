@@ -318,6 +318,10 @@
   let author = '';
   let pagesReadValue = '';
   let percentReadValue = '';
+  // Which book the pages read belong to (a title), and whether that title
+  // came from the lookup dropdown.
+  let progressFor = '';
+  let progressPicked = false;
 
   // ppd:begin
   // Calendar-date helpers: local YYYY-MM-DD, and whole days between local
@@ -335,6 +339,13 @@
     return Math.round((to - from) / 86400000);
   }
 
+  // Days to spread the pages over. A deadline of today (0 days left) still
+  // leaves today to read in, so it counts as 1. A negative number (deadline
+  // already passed) is returned unchanged.
+  function planDays(daysLeft){
+    return daysLeft === 0 ? 1 : daysLeft;
+  }
+
   // Pages read, always within 0..total. Pages mode takes whole pages (blank or
   // text is 0); percent mode takes a decimal percent, 0..100. The text in the
   // box stays as typed.
@@ -349,6 +360,40 @@
       read = parseInt(raw)||0;
     }
     return Math.min(Math.max(read, 0), total);
+  }
+
+  // A title as compared for "same book": lower case, single spaces, no
+  // trailing bracketed part ("(Dune, #1)"), no leading the / a / an.
+  function normTitle(t){
+    return String(t == null ? '' : t)
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\s*[(\[][^()\[\]]*[)\]]$/, '')
+      .trim()
+      .replace(/^(the|a|an) /, '')
+      .trim();
+  }
+
+  // Equal after normTitle, or one is exactly the other's part before its
+  // first ":". Two different subtitles after one prefix do not match.
+  function titlesMatch(a, b){
+    const x = normTitle(a);
+    const y = normTitle(b);
+    if(!x || !y) return false;
+    if(x === y) return true;
+    const head = t => t.split(':')[0].trim();
+    return head(x) === y || head(y) === x;
+  }
+
+  // Do the pages read still belong to the book just picked? progressFor is
+  // the title they were saved under; progressPicked says it came from the
+  // dropdown; query is the text the search sent. When in doubt, say true:
+  // keeping pages by mistake costs less than clearing them by mistake.
+  function samePickedBook(progressFor, progressPicked, query, picked){
+    if(!normTitle(progressFor)) return true;
+    if(titlesMatch(progressFor, picked)) return true;
+    return !progressPicked && titlesMatch(progressFor, query);
   }
   // ppd:end
 
@@ -365,6 +410,8 @@
       if(saved.percentRead) percentReadValue = String(saved.percentRead);
       if(saved.mode === 'pct') mode = 'pct';
       if(saved.deadline) deadlineInput.value = saved.deadline;
+      progressFor = typeof saved.progressFor === 'string' ? saved.progressFor : (saved.title || '');
+      progressPicked = saved.progressPicked === true;
     }
   } catch(e){}
 
@@ -409,12 +456,15 @@
         percentRead: percentReadValue,
         mode,
         deadline: deadlineInput.value,
+        progressFor,
+        progressPicked,
       }));
     } catch(e){}
     document.dispatchEvent(new CustomEvent('ppd:book'));
   }
 
   let lastResults = [];
+  let lastQuery = ''; // the text that search sent; belongs with lastResults
   // Each search gets a number. Only the newest search may show its answer, and
   // not if an outside tap closed the dropdown (closedUpTo) or the title changed.
   let searchSeq = 0;
@@ -425,7 +475,13 @@
   // Returns a list (maybe empty), or null when the search itself failed.
   async function searchBooks(q){
     try{
-      const r = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=6&fields=key,title,author_name,first_publish_year,number_of_pages_median,cover_i`);
+      // Give up after 10 s (the limit also covers reading the body); an abort
+      // lands in the catch below like any other failure. Older browsers
+      // without AbortSignal.timeout get no limit.
+      const init = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? { signal: AbortSignal.timeout(10000) }
+        : undefined;
+      const r = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=6&fields=key,title,author_name,first_publish_year,number_of_pages_median,cover_i`, init);
       if(!r.ok) return null;
       const d = await r.json();
       if(!d.docs) return [];
@@ -465,6 +521,7 @@
       return;
     }
     lastResults = books;
+    lastQuery = q;
     if(!books.length){
       dropdown.innerHTML = '<div class="dd-msg">No results \u2014 enter pages manually</div>';
       noticeTimer = setTimeout(()=>{ dropdown.innerHTML=''; }, 2000);
@@ -485,9 +542,19 @@
     dropdown.querySelectorAll('.dd-item').forEach(el=>{
       el.addEventListener('click', ()=>{
         const b = lastResults[+el.dataset.idx];
+        const same = samePickedBook(progressFor, progressPicked, lastQuery, b.title);
         titleInput.value = b.title;
         author = b.authors === 'Unknown' ? '' : b.authors;
+        if(!same){
+          // A different book: its pages read start empty. Deadline and mode stay.
+          pagesReadValue = '';
+          percentReadValue = '';
+          pagesReadInput.value = '';
+          if(!b.pages) totalPagesInput.value = '';
+        }
         if(b.pages) totalPagesInput.value = b.pages;
+        progressFor = b.title;
+        progressPicked = true;
         dropdown.innerHTML = '';
         saveState();
         calc();
@@ -532,8 +599,16 @@
   titleInput.addEventListener('input', ()=>{ author = ''; saveState(); });
 
   // --- Calculation ---
-  totalPagesInput.addEventListener('input', ()=>{ saveState(); calc(); });
-  pagesReadInput.addEventListener('input', ()=>{ saveState(); calc(); });
+  // Numbers typed now belong to whatever title is in the box. Typing the title
+  // itself changes nothing here.
+  function claimProgress(){
+    if(titleInput.value !== progressFor){
+      progressFor = titleInput.value;
+      progressPicked = false;
+    }
+  }
+  totalPagesInput.addEventListener('input', ()=>{ claimProgress(); saveState(); calc(); });
+  pagesReadInput.addEventListener('input', ()=>{ claimProgress(); saveState(); calc(); });
   deadlineInput.addEventListener('input', ()=>{ saveState(); calc(); });
 
   function calc(){
@@ -548,7 +623,7 @@
       return;
     }
 
-    const daysLeft = daysLeftUntil(new Date(), deadlineInput.value);
+    const daysLeft = planDays(daysLeftUntil(new Date(), deadlineInput.value));
 
     if(daysLeft <= 0){
       resultSlot.innerHTML = '<div class="error-msg">That deadline has already passed.</div>';
@@ -816,24 +891,6 @@
   link.href = URL.createObjectURL(blob);
   document.head.appendChild(link);
 })();
-</script>
-
-<!-- Minimal service worker for offline -->
-<script>
-if('serviceWorker' in navigator){
-  const sw = `
-    const CACHE = 'ppd-v4';
-    const URLS = [self.location.href];
-    self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c=>c.addAll(URLS))));
-    self.addEventListener('fetch', e => {
-      e.respondWith(
-        caches.match(e.request).then(r => r || fetch(e.request).catch(()=>caches.match(self.location.href)))
-      );
-    });
-  `;
-  const blob = new Blob([sw], {type:'application/javascript'});
-  navigator.serviceWorker.register(URL.createObjectURL(blob)).catch(()=>{});
-}
 </script>
 </body>
 </html>

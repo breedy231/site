@@ -754,6 +754,10 @@
     var started = false;
     // The login cookie ran out (401): nothing is sent or fetched until resume().
     var waiting = false;
+    // pageVisible() (also the "online" signal) was ignored only because a send was
+    // running. If that send then fails with the list not empty, one more send is
+    // scheduled. Cleared when any send starts, so a failed extra send ends it.
+    var signalDuringSend = false;
     var UNAUTHORIZED = {};  // what request() gives for a 401 on a GET
     var changeSeq = 0;      // goes up on every change made on this page
     // A clear made before the first good GET. Kept in memory only: when that GET
@@ -915,6 +919,7 @@
       if(running || waiting) return;
       clearTimers();
       running = true;
+      signalDuringSend = false;
       var seq = changeSeq;
       var init = { credentials: "same-origin" };
       if(keepalive) init.keepalive = true;
@@ -931,8 +936,9 @@
     function failedGet(isRetry, seq){
       running = false;
       if(waiting) return;
-      // A failed retry is the last timed try; a mark made during it starts a send.
-      if(isRetry && changeSeq > seq && hasUnsent()){ schedule(); return; }
+      // A failed retry is the last timed try; a mark made during it, or the signal
+      // coming back during it, starts one more send.
+      if(isRetry && (changeSeq > seq || signalDuringSend) && hasUnsent()){ schedule(); return; }
       if(!isRetry && hasUnsent()){
         retryTimer = setTimeout(function(){ retryTimer = null; runSend(true, false); }, RETRY_AFTER);
       }
@@ -969,17 +975,19 @@
       if(keepalive && json.length <= 60000) init.keepalive = true;
       request(PROGRESS_URL, init).then(function(r){
         if(r && r.status === 401){ running = false; loginNeeded(); return; }
-        if(r && r.ok) markSent(sent);
-        ended(seq);
-      }, function(){ ended(seq); });
+        var ok = !!(r && r.ok);
+        if(ok) markSent(sent);
+        ended(seq, !ok);
+      }, function(){ ended(seq, true); });
     }
     // A failed POST changes nothing in the list and is not retried on a timer. If
     // the list has entries it did not contain when the send began, the next send
-    // starts after the usual wait.
-    function ended(seq){
+    // starts after the usual wait. So does a failure when the signal came back
+    // during the send (once: that send clears the flag).
+    function ended(seq, failed){
       running = false;
       if(waiting) return;
-      if(changeSeq > seq && hasUnsent()) schedule();
+      if((changeSeq > seq || (failed && signalDuringSend)) && hasUnsent()) schedule();
     }
     function schedule(){
       if(pushTimer) clearTimeout(pushTimer);
@@ -1015,8 +1023,10 @@
       // The page became visible, or the signal came back: do the first load if it
       // never worked, send what is unsent, or take the server copy again if the
       // last good GET is over 30 s old. With nothing unsent that is a GET only.
+      // While a send runs it only notes the signal (signalDuringSend).
       pageVisible: function(){
-        if(!started || running || waiting) return;
+        if(!started || waiting) return;
+        if(running){ signalDuringSend = true; return; }
         var age = Date.now() - lastGetAt; // negative if the clock was set back: stale
         if(!loaded || hasUnsent() || age > STALE_AFTER || age < 0) runSend(false, false);
       },
@@ -1205,10 +1215,78 @@
   });
 
   // On load, check whether a valid session cookie is already present.
-  fetch("/api/auth", { credentials: "same-origin" })
-    .then(function(r){ return r.ok ? r.json() : { authed: false }; })
-    .then(function(d){ if(d && d.authed){ hideGate(); start(); } else { showGate(); } })
-    .catch(function(){ showGate(); });
+  // The block between the two gate markers is run by
+  // netlify/functions/lib/lang-gate.test.js, so it must not touch the DOM or
+  // any variable outside itself.
+  // gate:begin
+  // A clear "no" (authed: false, 401, 403) shows the password screen. A check
+  // that cannot be answered (no signal, an error, not JSON, no answer in 5 s)
+  // shows the plan when the phone has a saved copy, else the password screen.
+  // Nothing here writes to storage. /api/progress still answers 401 without the
+  // cookie, and the page then asks for the login.
+  function runLangGate(options){
+    var fetchFn = options.fetchFn;
+    var storage = options.storage;
+    var showGate = options.showGate;
+    var hideGate = options.hideGate;
+    var start = options.start;
+    var WAIT_FOR_ANSWER = 5000;
+    var timer = null;
+    var shownUnanswered = false; // the 5 s path already showed the plan
+
+    function hasSavedCopy(){
+      try{
+        var p = JSON.parse(storage.getItem("spanish-plan-v1"));
+        return !!p && typeof p === "object" && !!p.checked &&
+          typeof p.checked === "object" && !Array.isArray(p.checked);
+      }catch(e){ return false; }
+    }
+    function answered(){
+      if(timer !== null){ clearTimeout(timer); timer = null; }
+    }
+    function show(){ hideGate(); start(); }
+    // No usable answer: the plan if the phone has one, else the password screen.
+    // After the 5 s path has shown the plan this does nothing, so it cannot hide
+    // a password screen that a 401 from /api/progress put up meanwhile.
+    function unanswered(){
+      answered();
+      if(shownUnanswered) return;
+      if(hasSavedCopy()){ shownUnanswered = true; show(); } else { showGate(); }
+    }
+
+    timer = setTimeout(function(){
+      timer = null;
+      if(hasSavedCopy()){ shownUnanswered = true; show(); }
+    }, WAIT_FOR_ANSWER);
+
+    // The answer is one of "yes", "no" or "none" (anything else).
+    function classify(r){
+      if(r.status === 401 || r.status === 403) return "no";
+      if(!r.ok) return "none";
+      return Promise.resolve(r.json()).then(function(d){
+        if(d && d.authed === true) return "yes";
+        if(d && d.authed === false) return "no";
+        return "none";
+      });
+    }
+    var p;
+    try{ p = Promise.resolve(fetchFn("/api/auth", { credentials: "same-origin" })); }
+    catch(e){ p = Promise.reject(e); }
+    p.then(classify).then(null, function(){ return "none"; }).then(function(a){
+      if(a === "none"){ unanswered(); return; }
+      answered();
+      if(a === "yes") show(); else showGate();
+    });
+  }
+  // gate:end
+
+  runLangGate({
+    fetchFn: function(url, init){ return fetch(url, init); },
+    storage: (function(){ try{ return localStorage; }catch(e){ return null; } })(),
+    showGate: showGate,
+    hideGate: hideGate,
+    start: start
+  });
 
   // ---- gym mode: dim the screen-only tasks ----
   var gymBtn = document.getElementById("gymBtn");

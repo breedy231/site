@@ -10,6 +10,10 @@
 //   { type: "stat", key, value }         stats[key] = value
 //   { type: "closed", id, value }        as "done", on `closed`
 //   { type: "addCustom", regionId, item } append item unless its id is there
+//   { type: "removeCustom", regionId, id } take an added item out, with its
+//                                        tick, note and pin. Only ever an item
+//                                        in that region's `custom` list: a YAML
+//                                        id or an unknown id changes nothing.
 
 const withFlag = (map = {}, id, value) => {
   const next = { ...map }
@@ -43,6 +47,25 @@ export function applyEdit(state, edit) {
       return {
         ...state,
         custom: { ...state.custom, [edit.regionId]: [...list, edit.item] },
+      }
+    }
+    case "removeCustom": {
+      const list = state.custom?.[edit.regionId]
+      if (!list || !list.some(item => item.id === edit.id)) return state
+      const rest = list.filter(item => item.id !== edit.id)
+      const custom = { ...state.custom }
+      if (rest.length) custom[edit.regionId] = rest
+      else delete custom[edit.regionId]
+      const done = { ...state.done }
+      delete done[edit.id]
+      const notes = { ...state.notes }
+      delete notes[edit.id]
+      return {
+        ...state,
+        custom,
+        done,
+        notes,
+        pin: state.pin === edit.id ? null : state.pin,
       }
     }
     default:

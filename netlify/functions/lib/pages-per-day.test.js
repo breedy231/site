@@ -15,7 +15,7 @@ function load() {
   expect(end).toBeGreaterThan(start)
   const code = html.slice(start, end)
   return new Function(
-    `${code}; return { ymdLocal, daysLeftUntil, pagesDone }`,
+    `${code}; return { ymdLocal, daysLeftUntil, planDays, pagesDone, samePickedBook }`,
   )()
 }
 
@@ -81,6 +81,20 @@ describe("daysLeftUntil", () => {
     process.env.TZ = "Asia/Tokyo"
     const { daysLeftUntil } = load()
     expect(daysLeftUntil(new Date(2026, 11, 30, 9, 0), "2027-01-02")).toBe(3)
+  })
+})
+
+describe("planDays", () => {
+  const { planDays } = load()
+
+  it("counts the deadline day itself as one day", () => {
+    expect(planDays(0)).toBe(1)
+  })
+
+  it("keeps every other number as it is", () => {
+    expect(planDays(1)).toBe(1)
+    expect(planDays(7)).toBe(7)
+    expect(planDays(-1)).toBe(-1)
   })
 })
 
@@ -249,12 +263,32 @@ describe("calculator left open overnight", () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 11, 29, 22, 0))
     const page = boot(book)
-    vi.setSystemTime(new Date(2026, 11, 31, 7, 0))
+    vi.setSystemTime(new Date(2027, 0, 1, 7, 0))
     page.winListeners.pageshow()
     expect(page.result()).toContain("That deadline has already passed.")
-    expect(page.min()).toBe("2026-12-31")
+    expect(page.min()).toBe("2027-01-01")
     expect(page.setItem).not.toHaveBeenCalled()
     expect(page.document.dispatchEvent).not.toHaveBeenCalled()
+  })
+
+  it("treats a deadline of today as one day left", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 31, 7, 0))
+    const page = boot({ ...book, pagesRead: "150" })
+    expect(page.result()).toContain("150<span>pg/day")
+    expect(page.result()).toContain('<div class="m-val">1</div>')
+    expect(page.result()).not.toContain("already passed")
+  })
+
+  it("still says the deadline passed for yesterday", () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2027, 0, 1, 7, 0))
+    const page = boot({ ...book, pagesRead: "150" })
+    expect(page.result()).toContain("That deadline has already passed.")
+  })
+
+  it("no longer registers a service worker", () => {
+    expect(html).not.toContain("serviceWorker")
   })
 
   it("shows the full book left for a negative pages-read", () => {
@@ -279,17 +313,24 @@ describe("book lookup answers", () => {
   function fakeFetch() {
     const calls = []
     const fetch = vi.fn(
-      () =>
+      (url, init) =>
         new Promise((resolve, reject) => {
-          calls.push({ resolve, reject })
+          const signal = init?.signal
+          calls.push({ resolve, reject, init })
+          // a real fetch rejects when its signal aborts
+          signal?.addEventListener("abort", () => reject(signal.reason))
         }),
     )
     return { fetch, calls }
   }
   const ok = docs => ({ ok: true, json: async () => ({ docs }) })
 
-  function boot() {
-    const store = {}
+  function boot(saved) {
+    const store = saved ? { "ppd-book": JSON.stringify(saved) } : {}
+    const setItem = vi.fn((k, v) => {
+      store[k] = String(v)
+    })
+    let items = []
     const els = {}
     const element = () => {
       const listeners = {}
@@ -305,7 +346,14 @@ describe("book lookup answers", () => {
           listeners[type] = fn
         },
         listeners,
-        querySelectorAll: () => [],
+        focus() {},
+        // fake clickable .dd-item elements, one per data-idx in the markup
+        querySelectorAll() {
+          return [...this.html.matchAll(/data-idx="(\d+)"/g)].map(m => ({
+            dataset: { idx: m[1] },
+            addEventListener: (type, fn) => items.push({ idx: +m[1], fn }),
+          }))
+        },
         set innerHTML(v) {
           this.html = v
         },
@@ -330,9 +378,7 @@ describe("book lookup answers", () => {
     }
     const localStorage = {
       getItem: k => (k in store ? store[k] : null),
-      setItem: (k, v) => {
-        store[k] = String(v)
-      },
+      setItem,
     }
     const window = { addEventListener() {} }
     const { fetch, calls } = fakeFetch()
@@ -354,7 +400,7 @@ describe("book lookup answers", () => {
     const title = els["book-title"]
     const button = els["lookup-btn"]
     const dropdown = els["dropdown"]
-    return {
+    const page = {
       title,
       button,
       dropdown,
@@ -369,7 +415,25 @@ describe("book lookup answers", () => {
       fireTimer: i => {
         if (timers[i].live) timers[i].fn()
       },
+      // for the progress tests
+      els,
+      setItem,
+      written: () => JSON.parse(store["ppd-book"]),
+      async lookup(q, docs) {
+        items = []
+        const done = page.search(q)
+        page.calls[page.calls.length - 1].resolve(ok(docs))
+        await done
+      },
+      pick(i) {
+        items.find(x => x.idx === i).fn()
+      },
+      type(id, v) {
+        els[id].value = v
+        els[id].listeners.input()
+      },
     }
+    return page
   }
 
   it("shows the results of a search", async () => {
@@ -508,5 +572,393 @@ describe("book lookup answers", () => {
     await done
     page.fireTimer(0)
     expect(page.dropdown.innerHTML).toContain("Dune")
+  })
+
+  describe("time limit", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    // Stands in for AbortSignal.timeout: hands out a signal the test aborts.
+    function stubTimeout() {
+      const controller = new AbortController()
+      const timeout = vi.fn(() => controller.signal)
+      vi.stubGlobal("AbortSignal", { timeout })
+      return {
+        timeout,
+        expire: () =>
+          controller.abort(new DOMException("timed out", "TimeoutError")),
+      }
+    }
+
+    it("gives the request a 10 s signal", async () => {
+      const { timeout } = stubTimeout()
+      const page = boot()
+      const done = page.search("dune")
+      expect(timeout).toHaveBeenCalledWith(10000)
+      expect(page.calls[0].init.signal).toBeDefined()
+      page.calls[0].resolve(ok([{ title: "Dune" }]))
+      await done
+      expect(page.dropdown.innerHTML).toContain("Dune")
+    })
+
+    it("a request that never answers fails after the limit and frees the button", async () => {
+      const { expire } = stubTimeout()
+      const page = boot()
+      const done = page.search("dune")
+      expect(page.button.disabled).toBe(true)
+      expect(page.dropdown.innerHTML).toContain("Searching")
+      expire()
+      await done
+      expect(page.dropdown.innerHTML).toContain(FAILED)
+      expect(page.button.disabled).toBe(false)
+      expect(page.button.textContent).toBe("Look up")
+      // a new search can start
+      const again = page.search("dune")
+      expect(page.calls).toHaveLength(2)
+      page.calls[1].resolve(ok([{ title: "Dune" }]))
+      await again
+      expect(page.dropdown.innerHTML).toContain("Dune")
+    })
+
+    it("a body that stalls is cut off by the same limit", async () => {
+      const { expire } = stubTimeout()
+      const page = boot()
+      const done = page.search("dune")
+      const { signal } = page.calls[0].init
+      page.calls[0].resolve({
+        ok: true,
+        json: () =>
+          new Promise((_, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason))
+          }),
+      })
+      // let searchBooks reach json() before the limit expires
+      await new Promise(resolve => setImmediate(resolve))
+      expire()
+      await done
+      expect(page.dropdown.innerHTML).toContain(FAILED)
+      expect(page.button.disabled).toBe(false)
+      expect(page.button.textContent).toBe("Look up")
+    })
+
+    it("sends no signal when AbortSignal.timeout is missing", async () => {
+      vi.stubGlobal("AbortSignal", {})
+      const page = boot()
+      const done = page.search("dune")
+      expect(page.calls[0].init?.signal).toBeUndefined()
+      page.calls[0].resolve(ok([{ title: "Dune" }]))
+      await done
+      expect(page.dropdown.innerHTML).toContain("Dune")
+    })
+
+    it("sends no signal when AbortSignal does not exist", async () => {
+      vi.stubGlobal("AbortSignal", undefined)
+      const page = boot()
+      const done = page.search("dune")
+      expect(page.calls[0].init?.signal).toBeUndefined()
+      page.calls[0].resolve(ok([{ title: "Dune" }]))
+      await done
+      expect(page.dropdown.innerHTML).toContain("Dune")
+    })
+  })
+
+  describe("picking a book and the progress", () => {
+    const base = {
+      title: "Dune",
+      author: "Frank Herbert",
+      totalPages: "600",
+      pagesRead: "120",
+      percentRead: "20",
+      mode: "pages",
+      deadline: "2027-02-01",
+    }
+    const picked = {
+      ...base,
+      progressFor: "Dune",
+      progressPicked: true,
+    }
+    const emma = {
+      title: "Emma",
+      author_name: ["Jane Austen"],
+      number_of_pages_median: 400,
+    }
+    const emmaNoPages = { title: "Emma", author_name: ["Jane Austen"] }
+
+    it("a different book with pages clears progress, keeps deadline and mode", async () => {
+      const page = boot({ ...picked, mode: "pct" })
+      await page.lookup("emma", [emma])
+      page.pick(0)
+      const w = page.written()
+      expect(w).toMatchObject({
+        title: "Emma",
+        totalPages: 400,
+        pagesRead: "",
+        percentRead: "",
+        deadline: "2027-02-01",
+        mode: "pct",
+        progressFor: "Emma",
+        progressPicked: true,
+      })
+      expect(page.els["pages-read"].value).toBe("")
+    })
+
+    it("a different book without a page count empties total pages too", async () => {
+      const page = boot(picked)
+      await page.lookup("emma", [emmaNoPages])
+      page.pick(0)
+      expect(page.written()).toMatchObject({
+        title: "Emma",
+        totalPages: "",
+        pagesRead: "",
+      })
+    })
+
+    it("the same title in another case keeps progress", async () => {
+      const page = boot(picked)
+      await page.lookup("dune", [
+        { title: "DUNE", number_of_pages_median: 500 },
+      ])
+      page.pick(0)
+      expect(page.written()).toMatchObject({
+        title: "DUNE",
+        totalPages: 500,
+        pagesRead: "120",
+        percentRead: "20",
+      })
+    })
+
+    it("the same book with no page count keeps the old total", async () => {
+      const page = boot(picked)
+      await page.lookup("dune", [{ title: "Dune" }])
+      page.pick(0)
+      expect(page.written()).toMatchObject({
+        totalPages: "600",
+        pagesRead: "120",
+      })
+    })
+
+    it("a search alone writes nothing", async () => {
+      const page = boot(picked)
+      await page.lookup("emma", [emma])
+      expect(page.setItem).not.toHaveBeenCalled()
+    })
+
+    it("typing a title clears nothing", () => {
+      const page = boot(picked)
+      page.type("book-title", "Emma")
+      expect(page.written()).toMatchObject({
+        pagesRead: "120",
+        totalPages: "600",
+      })
+    })
+
+    it("numbers typed after a new title are kept, also after booting again", async () => {
+      const page = boot(picked)
+      await page.lookup("emma", [emma])
+      page.pick(0)
+      page.type("pages-read", "30")
+      expect(page.written()).toMatchObject({
+        pagesRead: "30",
+        progressFor: "Emma",
+        progressPicked: true,
+      })
+      const again = boot(page.written())
+      await again.lookup("emma", [emma])
+      again.pick(0)
+      expect(again.written()).toMatchObject({ pagesRead: "30" })
+    })
+
+    it("progress typed under a hand-typed title is not wiped by picking it", async () => {
+      const page = boot(picked)
+      page.type("book-title", "Emma")
+      page.type("total-pages", "300")
+      page.type("pages-read", "50")
+      expect(page.written()).toMatchObject({
+        progressFor: "Emma",
+        progressPicked: false,
+      })
+      await page.lookup("Emma", [emma])
+      page.pick(0)
+      expect(page.written()).toMatchObject({ pagesRead: "50", totalPages: 400 })
+    })
+
+    it("progress typed under a hand-typed title is cleared by a search for another book", async () => {
+      const page = boot(picked)
+      page.type("book-title", "Emma")
+      page.type("pages-read", "50")
+      await page.lookup("Persuasion", [
+        { title: "Persuasion", number_of_pages_median: 250 },
+      ])
+      page.pick(0)
+      expect(page.written()).toMatchObject({ pagesRead: "", totalPages: 250 })
+    })
+
+    it("a saved empty progressFor stays empty, so any pick keeps the numbers", async () => {
+      const page = boot({ ...base, progressFor: "", progressPicked: false })
+      await page.lookup("emma", [emma])
+      page.pick(0)
+      expect(page.written()).toMatchObject({
+        pagesRead: "120",
+        totalPages: 400,
+      })
+    })
+
+    it("a series name and its colon title count as one book", async () => {
+      const page = boot(picked)
+      await page.lookup("dune", [{ title: "Dune: Messiah" }])
+      page.pick(0)
+      expect(page.written()).toMatchObject({ pagesRead: "120" })
+    })
+
+    it("typing only a total under a new title adopts the old pages read (spec 87)", async () => {
+      const page = boot(picked)
+      page.type("book-title", "Emma")
+      page.type("total-pages", "300")
+      await page.lookup("Emma", [emma])
+      page.pick(0)
+      expect(page.written()).toMatchObject({ pagesRead: "120" })
+    })
+
+    describe("old records with no progressFor", () => {
+      it("opening the page writes nothing", () => {
+        const page = boot(base)
+        expect(page.setItem).not.toHaveBeenCalled()
+      })
+
+      it("re-picking the same title keeps progress", async () => {
+        const page = boot(base)
+        await page.lookup("Dune", [
+          { title: "Dune", number_of_pages_median: 412 },
+        ])
+        page.pick(0)
+        expect(page.written()).toMatchObject({
+          pagesRead: "120",
+          totalPages: 412,
+        })
+      })
+
+      it("picking Dune (Dune, #1) for saved Dune keeps progress", async () => {
+        const page = boot(base)
+        await page.lookup("dune", [{ title: "Dune (Dune, #1)" }])
+        page.pick(0)
+        expect(page.written()).toMatchObject({
+          pagesRead: "120",
+          totalPages: "600",
+        })
+      })
+
+      it("picking a subtitled edition keeps progress", async () => {
+        const page = boot({ ...base, title: "The Hobbit" })
+        await page.lookup("The Hobbit", [
+          { title: "The Hobbit: There and Back Again" },
+        ])
+        page.pick(0)
+        expect(page.written()).toMatchObject({ pagesRead: "120" })
+      })
+
+      it("saved hobbit looked up as hobbit keeps progress on a differently named edition", async () => {
+        const page = boot({ ...base, title: "hobbit" })
+        await page.lookup("hobbit", [
+          { title: "The Hobbit, or There and Back Again" },
+        ])
+        page.pick(0)
+        expect(page.written()).toMatchObject({
+          pagesRead: "120",
+          progressFor: "The Hobbit, or There and Back Again",
+          progressPicked: true,
+        })
+      })
+
+      it("the same holds after a deadline change and a reload", async () => {
+        const first = boot({ ...base, title: "hobbit" })
+        first.type("deadline", "2027-03-01")
+        expect(first.written()).toMatchObject({
+          progressFor: "hobbit",
+          progressPicked: false,
+          deadline: "2027-03-01",
+        })
+        const page = boot(first.written())
+        await page.lookup("hobbit", [
+          { title: "The Hobbit, or There and Back Again" },
+        ])
+        page.pick(0)
+        expect(page.written()).toMatchObject({
+          pagesRead: "120",
+          deadline: "2027-03-01",
+        })
+      })
+
+      it("typing a new title and picking it clears", async () => {
+        const page = boot(base)
+        page.type("book-title", "Emma")
+        await page.lookup("Emma", [emma])
+        page.pick(0)
+        expect(page.written()).toMatchObject({
+          title: "Emma",
+          pagesRead: "",
+          percentRead: "",
+          totalPages: 400,
+          deadline: "2027-02-01",
+        })
+      })
+    })
+  })
+})
+
+describe("samePickedBook", () => {
+  const { samePickedBook } = load()
+  // (progressFor, progressPicked, query, picked)
+  const same = (...a) => samePickedBook(...a)
+
+  it("is true when there is no progress title yet", () => {
+    expect(same("", false, "dune", "Dune")).toBe(true)
+    expect(same("  ", true, "x", "Emma")).toBe(true)
+  })
+
+  it("matches the picked title after case, spaces and articles", () => {
+    expect(same("Dune", true, "dune", "dune")).toBe(true)
+    expect(same("  The   Hobbit ", true, "q", "hobbit")).toBe(true)
+    expect(same("A Study in Scarlet", true, "q", "study in scarlet")).toBe(true)
+    expect(same("An Echo", true, "q", "Echo")).toBe(true)
+  })
+
+  it("drops a trailing bracketed part", () => {
+    expect(same("Dune", true, "q", "Dune (Dune, #1)")).toBe(true)
+    expect(same("Emma (Penguin Classics)", true, "q", "Emma")).toBe(true)
+  })
+
+  it("matches a title and its prefix before the first colon", () => {
+    expect(
+      same("The Hobbit", true, "q", "The Hobbit: There and Back Again"),
+    ).toBe(true)
+    expect(
+      same("The Hobbit: There and Back Again", true, "q", "The Hobbit"),
+    ).toBe(true)
+  })
+
+  it("does not match two different subtitles", () => {
+    expect(same("Dune: Part One", true, "q", "Dune: Part Two")).toBe(false)
+  })
+
+  it("accepts a trailing square bracket and ignores an empty title", () => {
+    expect(same("Emma [Illustrated]", true, "q", "Emma")).toBe(true)
+    expect(same("Emma", true, "q", "(Penguin)")).toBe(false)
+    expect(same("Emma", true, "q", ": x")).toBe(false)
+  })
+
+  it("does not match a different book", () => {
+    expect(same("Dune", true, "emma", "Emma")).toBe(false)
+    expect(same("Dune", true, "dune", "Dune Messiah")).toBe(false)
+  })
+
+  it("matches the query only when the title was not picked", () => {
+    expect(same("hobbit", false, "hobbit", "Hobbit, or There and Back")).toBe(
+      true,
+    )
+    expect(same("hobbit", true, "hobbit", "Hobbit, or There and Back")).toBe(
+      false,
+    )
+    expect(same("Dune", false, "Emma", "Emma Woodhouse")).toBe(false)
   })
 })

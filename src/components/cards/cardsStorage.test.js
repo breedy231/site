@@ -10,6 +10,7 @@ import {
   clearScore,
   createStore,
   declareWinner,
+  mayClearScore,
   undoWin,
 } from "./cardsStorage.js"
 
@@ -723,5 +724,104 @@ describe("score store", () => {
     scores.change(s => clearScore(s, "rummy"))
     expect(JSON.parse(storage.map.get(STORAGE_KEY)).leaderboard.rummy.a).toBe(1)
     expect(JSON.parse(storage.map.get(SCORE_KEY))).toEqual({})
+  })
+})
+
+describe("peek", () => {
+  it("sees an entry another store instance wrote", () => {
+    const storage = makeStorage()
+    const one = openScores(storage)
+    const two = openScores(storage)
+    two.change(bump("rummy", "a", 4))
+    expect(one.getState()).toEqual({})
+    expect(one.peek()).toEqual({ rummy: { a: 4, b: 0, declared: null } })
+  })
+
+  it("puts unsaved changes on top of the stored text", () => {
+    const storage = makeStorage({
+      [SCORE_KEY]: JSON.stringify({ hearts: { a: 0, b: 3, declared: null } }),
+    })
+    const store = openScores(storage)
+    storage.failSet = () => true
+    store.change(bump("rummy", "a", 2))
+    expect(store.peek()).toEqual({
+      hearts: { a: 0, b: 3, declared: null },
+      rummy: { a: 2, b: 0, declared: null },
+    })
+  })
+
+  it("writes nothing", () => {
+    const storage = makeStorage()
+    const store = openScores(storage)
+    store.change(bump("rummy", "a", 1))
+    const setItem = vi.spyOn(storage, "setItem")
+    const removeItem = vi.spyOn(storage, "removeItem")
+    store.peek()
+    expect(setItem).not.toHaveBeenCalled()
+    expect(removeItem).not.toHaveBeenCalled()
+  })
+
+  it("writes nothing, not even a damaged copy, for damaged text", () => {
+    const text = JSON.stringify({
+      rummy: { a: 2, b: 0, declared: null },
+      bad: "x",
+    })
+    const storage = makeStorage({ [SCORE_KEY]: text })
+    const store = openScores(storage)
+    const setItem = vi.spyOn(storage, "setItem")
+    expect(store.peek()).toEqual({ rummy: { a: 2, b: 0, declared: null } })
+    expect(setItem).not.toHaveBeenCalled()
+    expect(scoreCopies(storage)).toEqual([])
+    expect(storage.map.get(SCORE_KEY)).toBe(text)
+  })
+
+  it("returns the held state when getItem throws", () => {
+    const storage = makeStorage()
+    const store = openScores(storage)
+    store.change(bump("rummy", "a", 1))
+    storage.failGet = true
+    expect(store.peek()).toBe(store.getState())
+    expect(store.peek().rummy.a).toBe(1)
+  })
+})
+
+describe("mayClearScore", () => {
+  it("is true without asking when there is no entry", () => {
+    const confirmFn = vi.fn(() => false)
+    expect(mayClearScore({}, "rummy", confirmFn)).toBe(true)
+    expect(
+      mayClearScore(
+        { hearts: { a: 1, b: 0, declared: null } },
+        "rummy",
+        confirmFn,
+      ),
+    ).toBe(true)
+    expect(confirmFn).not.toHaveBeenCalled()
+  })
+
+  it("asks when the entry has points", () => {
+    const confirmFn = vi.fn(() => true)
+    const scores = { rummy: { a: 3, b: 0, declared: null } }
+    expect(mayClearScore(scores, "rummy", confirmFn)).toBe(true)
+    expect(confirmFn).toHaveBeenCalledTimes(1)
+    expect(confirmFn).toHaveBeenCalledWith("Clear this score?")
+  })
+
+  it("asks for a declared winner at 0 to 0", () => {
+    const confirmFn = vi.fn(() => true)
+    const scores = declareWinner({}, "rummy", "a")
+    expect(mayClearScore(scores, "rummy", confirmFn)).toBe(true)
+    expect(confirmFn).toHaveBeenCalledTimes(1)
+  })
+
+  it("is false when the answer is no", () => {
+    const scores = { rummy: { a: 3, b: 0, declared: null } }
+    expect(mayClearScore(scores, "rummy", () => false)).toBe(false)
+  })
+
+  it("is safe with a __proto__ id", () => {
+    const confirmFn = vi.fn(() => false)
+    expect(mayClearScore({}, "__proto__", confirmFn)).toBe(true)
+    expect(confirmFn).not.toHaveBeenCalled()
   })
 })

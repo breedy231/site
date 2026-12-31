@@ -23,3 +23,5 @@
 - src/components/headsup/HeadsUpGame.jsx togglePause (spec 73): reads live matchMedia while the rotation effect uses the isPortrait state; if the state ever lags, AWAIT_LANDSCAPE could leave a rotate overlay in landscape. Check on a phone; fix would be setIsPortrait(...) there (human-advocate, code-expert).
 - src/components/headsup/sounds.js:73 a fetch that never answers keeps loadPromise pending forever, so no later Start retries; needs a per-fetch timeout (reviewers flagged, outside spec 74)
 - public/pages-per-day/index.html book lookup: check the "Couldn't search" line at 390px, light and dark.
+- src/components/games/steamSync.js:27 and src/components/games/progressSync.js:41: `withTimeout` and the 15 s limit are now copied in both files; move into one shared module when progressSync is in scope.
+- netlify/functions/steam.js:17: 8 s per upstream call, up to 3 calls in sequence, so a slow but working first load can pass the client's 15 s limit and show no Steam data until a tab return after 10 minutes; consider a longer limit or a shorter server budget.

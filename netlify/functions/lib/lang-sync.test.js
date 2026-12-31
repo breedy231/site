@@ -86,7 +86,14 @@ function fakeServer({
       server.keepalives.push(init.keepalive === true)
       const delay = postDelays[Math.min(n, postDelays.length - 1)]
       return new Promise((resolve, reject) => {
-        if (server.postFails) return reject(new Error("offline"))
+        if (server.postFails) {
+          if (server.postFailDelay)
+            return setTimeout(
+              () => reject(new Error("offline")),
+              server.postFailDelay,
+            )
+          return reject(new Error("offline"))
+        }
         setTimeout(() => {
           server.record = body
           resolve(reply({ ok: true }))
@@ -1065,6 +1072,37 @@ describe("expired login (401)", () => {
     expect(server.record.checked).toEqual({ "w1a-d0": 1, "w1a-d1": 1 })
   })
 
+  it("start() offline shows the phone copy, lists a mark, and a later 401 asks for login and keeps it", async () => {
+    // The page shows the saved plan when the login check cannot be answered
+    // (lang-gate.test.js); this is what start() then does with no signal.
+    const storage = memoryStorage({
+      [KEY]: JSON.stringify({ checked: { "w1a-d0": 1 }, start: "2026-11-09" }),
+    })
+    const server = fakeServer({ record: SERVER(), getFails: true })
+    const { sync, states, loginNeeded } = make({ server, storage })
+    sync.start()
+    expect(states).toEqual([{ checked: { "w1a-d0": 1 }, start: "2026-11-09" }])
+    sync.setMark("w1a-d1", true)
+    const marks = { "w1a-d0": 1, "w1a-d1": 1 }
+    expect(JSON.parse(storage.data[`${KEY}-unsent`]).marks).toEqual({
+      "w1a-d1": 1,
+    })
+    await tick(600)
+    expect(loginNeeded).not.toHaveBeenCalled()
+    expect(server.posts).toHaveLength(0)
+    // the signal returns, but the cookie is gone
+    server.getFails = false
+    server.status = 401
+    await tick(60000)
+    expect(loginNeeded).toHaveBeenCalledTimes(1)
+    expect(server.posts).toHaveLength(0)
+    expect(sync.getState().checked).toEqual(marks)
+    expect(JSON.parse(storage.data[KEY]).checked).toEqual(marks)
+    expect(JSON.parse(storage.data[`${KEY}-unsent`]).marks).toEqual({
+      "w1a-d1": 1,
+    })
+  })
+
   it("a second 401 after resume() calls it again", async () => {
     const server = fakeServer({ record: SERVER() })
     const { sync, loginNeeded } = make({ server })
@@ -1711,6 +1749,139 @@ describe("unsent marks survive", () => {
       await tick(5000)
       expect(server.gets).toBe(1)
       expect(server.posts).toHaveLength(1)
+    })
+  })
+
+  // Spec 91: the signal comes back while a send runs, and that send fails.
+  describe("the signal returns during a send", () => {
+    it("a POST that then fails is followed by one more send, and the list empties", async () => {
+      const server = fakeServer({ record: REC() })
+      server.postFails = true
+      server.postFailDelay = 1000
+      const { sync, storage } = make({ server })
+      sync.start()
+      await tick(10)
+      sync.setMark("a", true)
+      await tick(600) // POST 1 in flight
+      expect(server.posts).toHaveLength(1)
+      sync.pageVisible() // ignored: a send is running
+      server.postFails = false
+      await tick(1000) // POST 1 fails
+      await tick(600) // the extra send
+      expect(server.posts).toHaveLength(2)
+      expect(server.record.checked).toEqual({ a: 1 })
+      expect(LIST in storage.data).toBe(false)
+    })
+
+    it("a retry GET that then fails is followed by one more send", async () => {
+      const server = fakeServer({
+        record: REC(),
+        getDelay: 1000,
+        getFails: true,
+      })
+      const { sync, storage } = make({ server })
+      sync.start()
+      sync.setMark("a", true)
+      await tick(1000) // first GET fails; the retry is due in 5 s
+      await tick(5000) // retry GET starts
+      sync.pageVisible() // ignored: the retry is running
+      server.getFails = false
+      await tick(1000) // retry fails
+      await tick(500 + 1000 + 100) // the extra send: GET, then POST
+      expect(server.record.checked).toEqual({ a: 1 })
+      expect(LIST in storage.data).toBe(false)
+    })
+
+    it("if the extra send fails too, there is no third without a new event", async () => {
+      const server = fakeServer({ record: REC() })
+      server.postFails = true
+      server.postFailDelay = 1000
+      const { sync, storage } = make({ server })
+      sync.start()
+      await tick(10)
+      sync.setMark("a", true)
+      await tick(600)
+      sync.pageVisible()
+      await tick(60000)
+      expect(server.posts).toHaveLength(2)
+      expect(server.gets).toBe(3) // load, send, extra send
+      expect(JSON.parse(storage.data[LIST])).toEqual({ marks: { a: 1 } })
+      // a new event still sends
+      server.postFails = false
+      sync.pageVisible()
+      await tick(100)
+      expect(server.record.checked).toEqual({ a: 1 })
+    })
+
+    it("the same for a retry GET: the extra send gets only its usual one retry, then stops", async () => {
+      const server = fakeServer({
+        record: REC(),
+        getDelay: 1000,
+        getFails: true,
+      })
+      const { sync } = make({ server })
+      sync.start()
+      sync.setMark("a", true)
+      await tick(1000) // first GET fails
+      await tick(5000) // retry GET starts
+      sync.pageVisible() // during the retry
+      await tick(60000)
+      // first GET, its retry, the extra send's GET and that GET's own one
+      // timed retry (the usual rule for a failed first GET); nothing after
+      expect(server.gets).toBe(4)
+      expect(server.posts).toHaveLength(0)
+    })
+
+    it("a send that succeeds adds no extra request", async () => {
+      const server = fakeServer({ record: REC(), postDelays: [1000] })
+      const { sync } = make({ server })
+      sync.start()
+      await tick(10)
+      sync.setMark("a", true)
+      await tick(600)
+      sync.pageVisible()
+      await tick(60000)
+      expect(server.gets).toBe(2)
+      expect(server.posts).toHaveLength(1)
+      expect(server.record.checked).toEqual({ a: 1 })
+    })
+
+    it("a signal when no send is running does not add a send after a later failure", async () => {
+      const server = fakeServer({ record: REC() })
+      const { sync } = make({ server })
+      sync.start()
+      await tick(10)
+      sync.pageVisible() // nothing unsent, fresh: no request
+      server.postFails = true
+      sync.setMark("a", true)
+      await tick(60000)
+      expect(server.posts).toHaveLength(1)
+    })
+
+    it("a 401 sends nothing more", async () => {
+      const server = fakeServer({ record: REC() })
+      const { sync, storage, loginNeeded } = make({ server })
+      sync.start()
+      await tick(10)
+      const real = server.fetchFn.getMockImplementation()
+      server.fetchFn.mockImplementation((url, init = {}) => {
+        if (init.method !== "POST") return real(url, init)
+        server.posts.push(JSON.parse(init.body))
+        return new Promise(resolve =>
+          setTimeout(
+            () => resolve({ ok: false, status: 401, json: async () => ({}) }),
+            1000,
+          ),
+        )
+      })
+      sync.setMark("a", true)
+      await tick(600)
+      sync.pageVisible()
+      await tick(60000)
+      expect(server.posts).toHaveLength(1)
+      expect(server.gets).toBe(2)
+      expect(loginNeeded).toHaveBeenCalledTimes(1)
+      expect(JSON.parse(storage.data[LIST])).toEqual({ marks: { a: 1 } })
     })
   })
 
